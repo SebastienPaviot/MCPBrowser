@@ -8,6 +8,7 @@
 ![MCP](https://img.shields.io/badge/MCP-Streamable%20HTTP%20%2B%20stdio-6E56CF)
 ![Node](https://img.shields.io/badge/Node.js-%E2%89%A518-339933?logo=nodedotjs&logoColor=white)
 ![Dependencies](https://img.shields.io/badge/extension-0%20dependencies-brightgreen)
+![License: MIT](https://img.shields.io/badge/license-MIT-2ea44f)
 
 A Chrome extension and an MCP server that let an AI (Claude Code, Claude Desktop, or any MCP client) **drive a Chrome tab like a human**: navigate, click, type, scroll, drag and drop, pick from lists, upload files, manage tabs and dialogs. The AI can also **see the page**: a list of interactive elements, screenshots (plain or annotated), text, HTML, the accessibility tree, the console and network requests.
 
@@ -177,5 +178,9 @@ server/
 Created by **Sébastien Paviot** ([@SebastienPaviot](https://github.com/SebastienPaviot)).
 
 I write about this project and other AI experiments on Medium: [medium.com/@paviot.sebastien](https://medium.com/@paviot.sebastien).
+
+## License
+
+[MIT](LICENSE) © Sébastien Paviot
 
 <img src="https://sebpaviot.goatcounter.com/count?p=/github/readme&t=GitHub%20README" alt="" width="1" height="1">
