@@ -174,4 +174,6 @@ server/
 
 Created by **Sébastien Paviot** ([@SebastienPaviot](https://github.com/SebastienPaviot)).
 
+I write about this project and other AI experiments on Medium: [medium.com/@paviot.sebastien](https://medium.com/@paviot.sebastien).
+
 <img src="https://sebpaviot.goatcounter.com/count?p=/github/readme&t=GitHub%20README" alt="" width="1" height="1">
