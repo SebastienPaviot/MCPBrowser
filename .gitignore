@@ -1,0 +1,3 @@
+node_modules/
+*.log
+extension/config.json
