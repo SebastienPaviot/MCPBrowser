@@ -1,0 +1,22 @@
+{
+  "name": "mcp-browser-bridge",
+  "version": "1.0.0",
+  "description": "MCP server bridging AI agents to the MCP Browser Chrome extension",
+  "type": "module",
+  "main": "index.js",
+  "bin": {
+    "mcp-browser-bridge": "index.js"
+  },
+  "scripts": {
+    "start": "node index.js",
+    "stdio": "node index.js --stdio"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "ws": "^8.23.2",
+    "zod": "^4.6.7"
+  }
+}

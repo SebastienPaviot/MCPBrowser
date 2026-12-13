@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "MCP Browser Bridge",
+  "version": "1.0.0",
+  "description": "Expose ce navigateur à une IA via MCP : navigation, clics, saisie, captures, DOM, console, réseau.",
+  "minimum_chrome_version": "120",
+  "permissions": ["debugger", "tabs", "storage", "alarms"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "MCP Browser Bridge",
+    "default_icon": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png" }
+  },
+  "icons": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" }
+}
