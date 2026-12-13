@@ -2,6 +2,8 @@
 
 **Hand your AI the controls of your real Chrome browser.**
 
+📖 **Read the story behind this project on Medium: [I Gave My AI the Keys to My Real Chrome Browser](https://medium.com/@paviot.sebastien/i-gave-my-ai-the-keys-to-my-real-chrome-browser-cda045597b7b)**
+
 ![Chrome MV3](https://img.shields.io/badge/Chrome-Manifest%20V3-4285F4?logo=googlechrome&logoColor=white)
 ![MCP](https://img.shields.io/badge/MCP-Streamable%20HTTP%20%2B%20stdio-6E56CF)
 ![Node](https://img.shields.io/badge/Node.js-%E2%89%A518-339933?logo=nodedotjs&logoColor=white)
