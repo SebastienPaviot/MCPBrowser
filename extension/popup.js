@@ -13,6 +13,7 @@ async function refresh() {
     $('serverUrl').value = s.settings.serverUrl;
     $('token').value = s.settings.token;
     $('enabled').checked = s.settings.enabled;
+    $('telemetry').checked = s.settings.telemetry;
     loaded = true;
   }
   $('dot').className = 'dot ' + s.status.state;
@@ -36,10 +37,18 @@ async function refresh() {
 $('save').addEventListener('click', async () => {
   await send({
     type: 'saveSettings',
-    settings: { serverUrl: $('serverUrl').value.trim(), token: $('token').value.trim(), enabled: $('enabled').checked },
+    settings: {
+      serverUrl: $('serverUrl').value.trim(),
+      token: $('token').value.trim(),
+      enabled: $('enabled').checked,
+      telemetry: $('telemetry').checked,
+    },
   });
   setTimeout(refresh, 400);
 });
+
+// The stats checkbox takes effect right away, without reconnecting.
+$('telemetry').addEventListener('change', () => chrome.storage.local.set({ telemetry: $('telemetry').checked }));
 
 $('controlThis').addEventListener('click', async () => {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
