@@ -1,5 +1,8 @@
 #!/usr/bin/env node
 // MCP Browser Bridge — server.
+// Author: Sébastien Paviot (https://github.com/SebastienPaviot)
+// Copyright (c) 2026 Sébastien Paviot
+//
 // - Exposes an MCP server to AI clients (Streamable HTTP on /mcp, or stdio with --stdio).
 // - Accepts the Chrome extension on a WebSocket (/ext) and forwards tool calls to it.
 

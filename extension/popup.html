@@ -1,5 +1,10 @@
 <!DOCTYPE html>
-<html lang="fr">
+<!--
+  MCP Browser Bridge — extension popup.
+  Author: Sébastien Paviot (https://github.com/SebastienPaviot)
+  Copyright (c) 2026 Sébastien Paviot
+-->
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <title>MCP Browser Bridge</title>
@@ -25,27 +30,27 @@
 <body>
   <h1><span id="dot" class="dot"></span> MCP Browser Bridge <span id="statusText"></span></h1>
 
-  <label for="serverUrl">URL du serveur pont (WebSocket)</label>
+  <label for="serverUrl">Bridge server URL (WebSocket)</label>
   <input id="serverUrl" type="text" placeholder="ws://127.0.0.1:8787/ext">
-  <label for="token">Jeton (affiché au démarrage du serveur)</label>
+  <label for="token">Token (printed when the server starts)</label>
   <input id="token" type="password" placeholder="token">
   <div class="row">
-    <label style="margin:0;display:flex;gap:6px;align-items:center;color:inherit"><input id="enabled" type="checkbox"> Activé</label>
+    <label style="margin:0;display:flex;gap:6px;align-items:center;color:inherit"><input id="enabled" type="checkbox"> Enabled</label>
     <span style="flex:1"></span>
-    <button id="save" class="primary">Enregistrer &amp; connecter</button>
+    <button id="save" class="primary">Save &amp; connect</button>
   </div>
 
   <div class="section">
-    <div class="muted">Onglet contrôlé par l'IA :</div>
+    <div class="muted">Tab controlled by the AI:</div>
     <div id="currentTab" class="tab">—</div>
     <div class="row">
-      <button id="controlThis">Contrôler cet onglet</button>
-      <button id="detach" title="Retire la barre « débogage » de tous les onglets">Détacher</button>
+      <button id="controlThis">Control this tab</button>
+      <button id="detach" title="Remove the debugging bar from every tab">Detach</button>
     </div>
   </div>
 
   <div class="section">
-    <div class="muted">Activité récente</div>
+    <div class="muted">Recent activity</div>
     <ul id="activity"></ul>
   </div>
   <script src="popup.js"></script>
