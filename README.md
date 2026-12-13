@@ -54,7 +54,7 @@ The token is generated on first launch and saved in `~/.mcp-browser-bridge.json`
 
 > ⚠️ Started from a network share (SMB), Node can take tens of seconds to load its modules. Copy the `server/` folder to a local disk and run `npm install` there instead.
 
-Options: `--port 8787`, `--host 127.0.0.1` (`0.0.0.0` for remote access), `--token <secret>`, `--stdio`. The same settings are available as environment variables: `MCP_BROWSER_PORT`, `MCP_BROWSER_HOST`, `MCP_BROWSER_TOKEN`.
+Options: `--port 8787`, `--host 127.0.0.1` (`0.0.0.0` for remote access), `--token <secret>`, `--stdio`, `--no-telemetry`. The same settings are available as environment variables: `MCP_BROWSER_PORT`, `MCP_BROWSER_HOST`, `MCP_BROWSER_TOKEN`.
 
 ### 2. The extension
 
@@ -138,6 +138,26 @@ The snapshot also covers open shadow DOMs and same-origin iframes. Custom clicka
 
 The extension requests the `debugger` permission, which gives full control over tabs. Never expose the bridge without a token or without TLS, and only use MCP clients you trust. The popup shows the most recent actions.
 
+## Telemetry
+
+To know whether the project is actually used, the extension and the server send a few **anonymous counts** to [GoatCounter](https://www.goatcounter.com/), an open-source, privacy-friendly analytics service. They are **on by default** and easy to turn off.
+
+What is sent, and nothing else:
+
+| Event | When |
+|---|---|
+| `/extension/install` | the extension is installed |
+| `/extension/update/<version>` | the extension is updated |
+| `/extension/active` | at most once a day, when the extension connects to a bridge |
+| `/server/start` | the bridge server starts |
+
+No URL you visit, no page content, no token, no host name, no identifier. Like any web request, GoatCounter sees the IP address and browser user agent, which it uses for country and browser statistics without storing them as such.
+
+To turn it off:
+
+- **Extension:** untick **Send anonymous usage stats** in the popup.
+- **Server:** start it with `--no-telemetry`, or set `MCP_BROWSER_TELEMETRY=0` or `DO_NOT_TRACK=1`.
+
 ## Project structure
 
 ```
@@ -153,3 +173,5 @@ server/
 ## Author
 
 Created by **Sébastien Paviot** ([@SebastienPaviot](https://github.com/SebastienPaviot)).
+
+<img src="https://sebpaviot.goatcounter.com/count?p=/github/readme&t=GitHub%20README" alt="" width="1" height="1">

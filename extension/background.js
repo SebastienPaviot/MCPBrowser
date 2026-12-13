@@ -9,7 +9,8 @@ import { installMcpHelpers } from './page-helpers.js';
 
 const HELPERS_SRC = `(${installMcpHelpers.toString()})();`;
 const EXT_VERSION = chrome.runtime.getManifest().version;
-const DEFAULTS = { serverUrl: 'ws://127.0.0.1:8787/ext', token: '', enabled: true };
+const DEFAULTS = { serverUrl: 'ws://127.0.0.1:8787/ext', token: '', enabled: true, telemetry: true };
+const TELEMETRY_URL = 'https://sebpaviot.goatcounter.com/count';
 
 let ws = null;
 let status = { state: 'disconnected', detail: '' };
@@ -56,6 +57,29 @@ async function getFileDefaults() {
 async function getSettings() {
   // config.json (written by the installer) wins over the popup, so a mistyped token saved there cannot shadow it.
   return { ...DEFAULTS, ...(await chrome.storage.local.get(Object.keys(DEFAULTS))), ...(await getFileDefaults()) };
+}
+
+// ---------------------------------------------------------------- telemetry
+// Anonymous usage counter (see "Telemetry" in the README). It only sends an event name such as
+// "/extension/install": no URL, page content, token, or identifier. Turn it off in the popup.
+
+async function ping(event) {
+  try {
+    if (!(await getSettings()).telemetry) return;
+    const q = new URLSearchParams({ p: event, t: `MCP Browser Bridge ${EXT_VERSION}`, rnd: Math.random().toString(36).slice(2) });
+    await fetch(`${TELEMETRY_URL}?${q}`, { mode: 'no-cors', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
+  } catch (e) {
+    // Telemetry must never get in the way.
+  }
+}
+
+// At most one "active" ping per day, sent once the extension is connected to a bridge.
+async function pingDailyActive() {
+  const today = new Date().toISOString().slice(0, 10);
+  const { lastActivePing } = await chrome.storage.local.get('lastActivePing');
+  if (lastActivePing === today) return;
+  await chrome.storage.local.set({ lastActivePing: today });
+  ping('/extension/active');
 }
 
 function setCurrentTab(id) {
@@ -105,6 +129,7 @@ async function connect() {
     backoff = 1000;
     setStatus('connected', serverUrl);
     send({ type: 'hello', version: EXT_VERSION, userAgent: navigator.userAgent });
+    pingDailyActive();
     clearInterval(keepaliveTimer);
     // Activity on the socket keeps the MV3 service worker alive (Chrome 116+).
     keepaliveTimer = setInterval(() => send({ type: 'keepalive' }), 20000);
@@ -1136,5 +1161,9 @@ chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === 'mcp-reconnect' && !ws) connect();
 });
 chrome.runtime.onStartup.addListener(connect);
-chrome.runtime.onInstalled.addListener(connect);
+chrome.runtime.onInstalled.addListener((details) => {
+  if (details.reason === 'install') ping('/extension/install');
+  else if (details.reason === 'update' && details.previousVersion !== EXT_VERSION) ping(`/extension/update/${EXT_VERSION}`);
+  connect();
+});
 connect();

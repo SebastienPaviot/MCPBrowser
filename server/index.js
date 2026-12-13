@@ -31,6 +31,7 @@ const { values: args } = parseArgs({
     host: { type: 'string' },
     token: { type: 'string' },
     'show-token': { type: 'boolean', default: false },
+    'no-telemetry': { type: 'boolean', default: false },
     help: { type: 'boolean', short: 'h', default: false },
   },
 });
@@ -43,7 +44,8 @@ if (args.help) {
   --port         HTTP/WebSocket port (env MCP_BROWSER_PORT, default 8787)
   --host         Bind address (env MCP_BROWSER_HOST, default 127.0.0.1; use 0.0.0.0 for remote access)
   --token        Shared secret (env MCP_BROWSER_TOKEN; default: generated and saved in ~/.mcp-browser-bridge.json)
-  --show-token   Print the token and exit`);
+  --show-token   Print the token and exit
+  --no-telemetry Do not send the anonymous "server started" count (also env MCP_BROWSER_TELEMETRY=0 or DO_NOT_TRACK=1)`);
   process.exit(0);
 }
 
@@ -66,6 +68,24 @@ const TOKEN = args.token || process.env.MCP_BROWSER_TOKEN || loadOrCreateToken()
 if (args['show-token']) {
   console.log(TOKEN);
   process.exit(0);
+}
+
+// ---------------------------------------------------------------- telemetry
+// Anonymous usage counter (see "Telemetry" in the README): one "/server/start" event per start,
+// with no token, host name, path or identifier.
+
+const TELEMETRY =
+  !args['no-telemetry'] &&
+  !/^(0|false|off|no)$/i.test(process.env.MCP_BROWSER_TELEMETRY || '') &&
+  !/^(1|true|yes)$/i.test(process.env.DO_NOT_TRACK || '');
+
+function ping(event) {
+  if (!TELEMETRY) return;
+  const q = new URLSearchParams({ p: event, t: `MCP Browser Bridge server ${VERSION}`, rnd: Math.random().toString(36).slice(2) });
+  fetch(`https://sebpaviot.goatcounter.com/count?${q}`, {
+    headers: { 'User-Agent': `Mozilla/5.0 (compatible; mcp-browser-bridge/${VERSION}; Node ${process.version}; ${process.platform})` },
+    signal: AbortSignal.timeout(5000),
+  }).catch(() => {}); // telemetry must never get in the way
 }
 
 function tokenOk(candidate) {
@@ -513,6 +533,8 @@ httpServer.listen(PORT, HOST, () => {
   log(`  Extension WebSocket : ws://${shown}:${PORT}/ext`);
   log(`  Token               : ${TOKEN}`);
   if (args.stdio) log('  MCP over stdio      : enabled');
+  log(`  Usage stats         : ${TELEMETRY ? 'anonymous start count on (disable with --no-telemetry)' : 'off'}`);
+  ping('/server/start');
 });
 
 if (args.stdio) {
