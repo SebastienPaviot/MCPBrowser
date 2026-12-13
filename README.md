@@ -1,40 +1,40 @@
 # MCP Browser Bridge
 
-**Donnez à votre IA les commandes de votre vrai navigateur Chrome.**
+**Hand your AI the controls of your real Chrome browser.**
 
 ![Chrome MV3](https://img.shields.io/badge/Chrome-Manifest%20V3-4285F4?logo=googlechrome&logoColor=white)
 ![MCP](https://img.shields.io/badge/MCP-Streamable%20HTTP%20%2B%20stdio-6E56CF)
 ![Node](https://img.shields.io/badge/Node.js-%E2%89%A518-339933?logo=nodedotjs&logoColor=white)
-![Dépendances](https://img.shields.io/badge/extension-0%20d%C3%A9pendance-brightgreen)
+![Dependencies](https://img.shields.io/badge/extension-0%20dependencies-brightgreen)
 
-Extension Chrome + serveur MCP qui permettent à une IA (Claude Code, Claude Desktop, ou tout client MCP) de **piloter un onglet Chrome comme un humain** : naviguer, cliquer, taper, faire défiler, glisser-déposer, choisir dans des listes, envoyer des fichiers, gérer les onglets et les boîtes de dialogue. L'IA peut aussi **voir la page** : liste des éléments interactifs, captures d'écran (annotées ou non), texte, HTML, arbre d'accessibilité, console et requêtes réseau.
+A Chrome extension and an MCP server that let an AI (Claude Code, Claude Desktop, or any MCP client) **drive a Chrome tab like a human**: navigate, click, type, scroll, drag and drop, pick from lists, upload files, manage tabs and dialogs. The AI can also **see the page**: a list of interactive elements, screenshots (plain or annotated), text, HTML, the accessibility tree, the console and network requests.
 
-> « Va sur YouTube et mets-moi une musique lente très longue. »
-> « Passe la vidéo en ×2. »
-> « Va sur Carrefour et ajoute des anchois à mon panier. »
+> "Go to YouTube and play some long, slow music."
+> "Speed the video up to 2×."
+> "Go to Carrefour and add anchovies to my cart."
 >
-> L'IA ouvre l'onglet, lit la page, clique, et répond avec ce qu'elle a fait.
+> The AI opens the tab, reads the page, clicks, and reports back what it did.
 
-## Pourquoi ce projet
+## Why this project
 
-- **Votre navigateur, vos sessions.** Pas de Chromium headless à part : l'IA travaille dans votre Chrome, avec vos comptes déjà connectés, vos cookies et vos extensions.
-- **De vrais événements.** Clics, frappes et glisser-déposer passent par le Chrome DevTools Protocol : ce sont des événements `isTrusted`, que les sites traitent comme ceux d'un humain.
-- **Une vue de la page pensée pour une IA.** Un `snapshot` texte compact avec des refs numérotées, ou une capture annotée où chaque élément cliquable porte son numéro.
-- **Local ou à distance.** Le pont tourne à côté du navigateur ou sur un serveur ; il est protégé par un jeton.
+- **Your browser, your sessions.** No separate headless Chromium: the AI works in your own Chrome, with the accounts you are already signed in to, your cookies and your extensions.
+- **Real input events.** Clicks, keystrokes and drag and drop go through the Chrome DevTools Protocol, so they are `isTrusted` events that sites treat like a human's.
+- **A view of the page built for an AI.** A compact text `snapshot` with numbered refs, or an annotated screenshot where every clickable element carries its number.
+- **Local or remote.** The bridge runs next to the browser or on a server, protected by a token.
 
 ## Architecture
 
 ```
- IA (client MCP) ──HTTP /mcp ou stdio──►  serveur Node (pont)  ◄──WebSocket /ext──  extension Chrome ──CDP──► onglet
+ AI (MCP client) ──HTTP /mcp or stdio──►  Node server (bridge)  ◄──WebSocket /ext──  Chrome extension ──CDP──► tab
 ```
 
-Une extension Chrome ne peut pas ouvrir de port réseau elle-même. Le petit serveur Node sert donc de pont : il expose le serveur MCP aux IA, et l'extension s'y connecte en WebSocket. Les actions passent par le Chrome DevTools Protocol (`chrome.debugger`), donc les clics et les frappes sont de **vrais événements** (`isTrusted = true`) : ils marchent aussi sur React, Vue, les menus au survol, le glisser-déposer HTML5, etc.
+A Chrome extension cannot open a network port by itself, so a small Node server acts as a bridge: it exposes the MCP server to AI clients, and the extension connects to it over a WebSocket. Actions go through the Chrome DevTools Protocol (`chrome.debugger`), so clicks and keystrokes are **real events** (`isTrusted = true`): they also work on React, Vue, hover menus, HTML5 drag and drop, and so on.
 
 ## Installation
 
-### 1. Le serveur (pont)
+### 1. The server (bridge)
 
-Il faut Node.js 18 ou plus récent.
+Requires Node.js 18 or later.
 
 ```bash
 cd server
@@ -42,7 +42,7 @@ npm install
 npm start            # = node index.js
 ```
 
-Au démarrage, le serveur affiche :
+On startup the server prints:
 
 ```
 MCP endpoint (HTTP) : http://127.0.0.1:8787/mcp   (header Authorization: Bearer <token>)
@@ -50,102 +50,106 @@ Extension WebSocket : ws://127.0.0.1:8787/ext
 Token               : xxxxxxxxxxxxxxxx
 ```
 
-Le jeton est généré au premier lancement et enregistré dans `~/.mcp-browser-bridge.json`. Pour l'afficher à nouveau : `node index.js --show-token`.
+The token is generated on first launch and saved in `~/.mcp-browser-bridge.json`. To print it again: `node index.js --show-token`.
 
-> ⚠️ Lancé depuis un partage réseau (SMB), Node met plusieurs dizaines de secondes à charger ses modules. Mieux vaut copier le dossier `server/` sur un disque local et y lancer `npm install`.
+> ⚠️ Started from a network share (SMB), Node can take tens of seconds to load its modules. Copy the `server/` folder to a local disk and run `npm install` there instead.
 
-Options : `--port 8787`, `--host 127.0.0.1` (`0.0.0.0` pour l'accès à distance), `--token <secret>`, `--stdio`. Les mêmes réglages existent en variables d'environnement : `MCP_BROWSER_PORT`, `MCP_BROWSER_HOST`, `MCP_BROWSER_TOKEN`.
+Options: `--port 8787`, `--host 127.0.0.1` (`0.0.0.0` for remote access), `--token <secret>`, `--stdio`. The same settings are available as environment variables: `MCP_BROWSER_PORT`, `MCP_BROWSER_HOST`, `MCP_BROWSER_TOKEN`.
 
-### 2. L'extension
+### 2. The extension
 
-1. Ouvrir `chrome://extensions` et activer le **Mode développeur**.
-2. Cliquer sur **Charger l'extension non empaquetée** et choisir le dossier `extension/`.
-3. Cliquer sur l'icône de l'extension, coller le **jeton**, vérifier l'URL (`ws://127.0.0.1:8787/ext`), puis cliquer sur **Enregistrer & connecter**.
+1. Open `chrome://extensions` and turn on **Developer mode**.
+2. Click **Load unpacked** and select the `extension/` folder.
+3. Click the extension's icon, paste the **token**, check the URL (`ws://127.0.0.1:8787/ext`), then click **Save & connect**.
 
-Au lieu de coller le jeton, on peut aussi créer `extension/config.json` (`{"token": "<TOKEN>"}`, et éventuellement `"serverUrl"`). Ce fichier prime sur les réglages du popup ; il est exclu de git car il contient le jeton.
+Instead of pasting the token, you can create `extension/config.json` (`{"token": "<TOKEN>"}`, optionally with `"serverUrl"`). This file takes precedence over the popup settings; it is excluded from git because it holds the token.
 
-Le badge de l'icône affiche **ON** en vert quand l'extension est connectée. Elle se reconnecte toute seule si le serveur redémarre.
+The icon badge shows a green **ON** when the extension is connected. It reconnects on its own when the server restarts.
 
-### 3. Brancher une IA
+### 3. Connect an AI
 
-**Claude Code** (HTTP) :
+**Claude Code** (HTTP):
 
 ```bash
 claude mcp add --transport http browser http://127.0.0.1:8787/mcp --header "Authorization: Bearer <TOKEN>"
 ```
 
-**Clients qui lancent eux-mêmes le serveur** (stdio, par exemple Claude Desktop, dans `claude_desktop_config.json`) :
+**Clients that start the server themselves** (stdio, for example Claude Desktop, in `claude_desktop_config.json`):
 
 ```json
 {
   "mcpServers": {
     "browser": {
       "command": "node",
-      "args": ["C:/chemin/vers/server/index.js", "--stdio"]
+      "args": ["C:/path/to/server/index.js", "--stdio"]
     }
   }
 }
 ```
 
-En mode stdio, le serveur ouvre aussi le port 8787 pour l'extension. Il ne faut donc pas lancer en plus `npm start` sur le même port.
+In stdio mode the server also opens port 8787 for the extension, so do not run `npm start` on the same port as well.
 
-Pour les clients qui ne peuvent pas envoyer d'en-tête, le jeton peut aussi passer dans l'URL : `http://hôte:8787/mcp?token=<TOKEN>`.
+For clients that cannot send a header, the token can also go in the URL: `http://host:8787/mcp?token=<TOKEN>`.
 
-## Contrôle à distance
+## Remote control
 
-Le pont peut tourner sur une autre machine que le navigateur (un VPS, par exemple) :
+The bridge can run on a different machine from the browser (a VPS, for example):
 
-- **Option A : pont près du navigateur.** On lance `node index.js --host 0.0.0.0` sur la machine qui a Chrome, et l'IA distante se connecte à `http://<ip>:8787/mcp`.
-- **Option B : pont sur un serveur.** Le pont tourne sur le serveur, l'IA s'y connecte en local, et dans le popup de l'extension on met `wss://mon-serveur/ext`.
+- **Option A: bridge next to the browser.** Run `node index.js --host 0.0.0.0` on the machine that has Chrome, and the remote AI connects to `http://<ip>:8787/mcp`.
+- **Option B: bridge on a server.** The bridge runs on the server, the AI connects to it locally, and the extension popup points to `wss://my-server/ext`.
 
-Dans les deux cas, **mettez le pont derrière du HTTPS/WSS** (reverse proxy Caddy ou nginx, Cloudflare Tunnel, Tailscale…). Le jeton est le seul verrou : quiconque l'a contrôle votre navigateur, cookies et sessions ouvertes compris.
+Either way, **put the bridge behind HTTPS/WSS** (a Caddy or nginx reverse proxy, Cloudflare Tunnel, Tailscale…). The token is the only lock: anyone who has it controls your browser, including your cookies and signed-in sessions.
 
-## Outils MCP exposés
+## MCP tools
 
-| Catégorie | Outils |
+| Category | Tools |
 |---|---|
-| Onglets / navigation | `list_tabs`, `select_tab`, `new_tab`, `close_tab`, `navigate`, `go_back`, `go_forward`, `reload`, `resize_window` |
-| Voir la page | `snapshot` (éléments interactifs avec des refs), `screenshot` (viewport, page entière, un élément, ou `annotate` pour numéroter les éléments sur l'image), `page_info`, `get_text`, `get_html`, `find_elements`, `accessibility_tree` |
-| Agir comme un humain | `click` (gauche, droit, milieu, double clic, modificateurs), `hover`, `type_text` (effacer, valider, frappe lente), `press_key` (touches et raccourcis : `Control+A`, `Shift+Tab`…), `scroll`, `drag`, `select_option`, `upload_file` (contenu base64 ou chemins locaux) |
-| Synchronisation | `wait_for` (sélecteur, texte, chargement, réseau inactif, délai), `handle_dialog` (alert, confirm, prompt) |
-| Outils de développement | `evaluate` (JavaScript dans la page, `await` autorisé), `console_logs`, `network_requests`, `response_body`, `get_cookies` |
-| Diagnostic | `browser_status` |
+| Tabs / navigation | `list_tabs`, `select_tab`, `new_tab`, `close_tab`, `navigate`, `go_back`, `go_forward`, `reload`, `resize_window` |
+| See the page | `snapshot` (interactive elements with refs), `screenshot` (viewport, full page, one element, or `annotate` to number the elements on the image), `page_info`, `get_text`, `get_html`, `find_elements`, `accessibility_tree` |
+| Act like a human | `click` (left, right, middle, double click, modifiers), `hover`, `type_text` (clear, submit, slow typing), `press_key` (keys and shortcuts: `Control+A`, `Shift+Tab`…), `scroll`, `drag`, `select_option`, `upload_file` (base64 content or local paths) |
+| Synchronization | `wait_for` (selector, text, load, network idle, delay), `handle_dialog` (alert, confirm, prompt) |
+| Developer tools | `evaluate` (JavaScript in the page, `await` allowed), `console_logs`, `network_requests`, `response_body`, `get_cookies` |
+| Diagnostics | `browser_status` |
 
-### Boucle de travail typique pour l'IA
+### Typical AI workflow
 
-1. `snapshot` renvoie quelque chose comme :
+1. `snapshot` returns something like:
    ```
    [1] textbox[type=email] "Email" placeholder="you@x.com"
-   [2] checkbox "Accepter"
-   [3] combobox "country" value="France" options=[France | Belgique]
-   [5] button "Envoyer"
+   [2] checkbox "Accept"
+   [3] combobox "country" value="France" options=[France | Belgium]
+   [5] button "Send"
    ```
-2. On agit avec les refs : `type_text {ref:"1", text:"bob@example.com"}`, `click {ref:"2"}`, `select_option {ref:"3", values:["Belgique"]}`, `click {ref:"5"}`.
-3. Chaque action renvoie l'état de la page : nouvelle URL, onglet ouvert, boîte de dialogue apparue…
-4. `screenshot {annotate:true}` donne une vue visuelle avec les refs dessinées sur la page. Dans une capture du viewport, 1 pixel de l'image vaut 1 pixel CSS : ces coordonnées peuvent servir directement pour `click {x, y}` (utile pour un canvas ou une iframe d'un autre domaine).
+2. Act with the refs: `type_text {ref:"1", text:"bob@example.com"}`, `click {ref:"2"}`, `select_option {ref:"3", values:["Belgium"]}`, `click {ref:"5"}`.
+3. Every action returns the page state: new URL, newly opened tab, dialog that appeared…
+4. `screenshot {annotate:true}` gives a visual view with the refs drawn on the page. In a viewport screenshot, one image pixel equals one CSS pixel, so its coordinates can be passed straight to `click {x, y}` (useful for a canvas or a cross-origin iframe).
 
-Le snapshot couvre aussi les shadow DOM ouverts et les iframes du même domaine. Les éléments cliquables « maison » (div avec `cursor:pointer`, `onclick`, `tabindex`, `draggable`) sont détectés.
+The snapshot also covers open shadow DOMs and same-origin iframes. Custom clickable elements (a `div` with `cursor:pointer`, `onclick`, `tabindex` or `draggable`) are detected too.
 
-## Limites
+## Limitations
 
-- Les pages internes (`chrome://…`, le Chrome Web Store) ne peuvent pas être pilotées : c'est une restriction de Chrome.
-- Le contenu des iframes d'un **autre domaine** n'apparaît pas dans le snapshot. On peut quand même cliquer et taper dedans avec des coordonnées tirées d'une capture.
-- Pendant le pilotage, Chrome affiche le bandeau « … a commencé à déboguer ce navigateur ». Si vous le fermez, l'extension se réattache à l'action suivante. Le bouton **Détacher** du popup le retire.
-- Une seule extension (un seul navigateur) est connectée au pont à la fois : une nouvelle connexion remplace la précédente.
-- Pour une capture, l'onglet est mis au premier plan, car un onglet en arrière-plan ne s'affiche pas.
+- Browser-internal pages (`chrome://…`, the Chrome Web Store) cannot be controlled: Chrome forbids it.
+- The content of **cross-origin** iframes does not appear in the snapshot. You can still click and type in them with coordinates taken from a screenshot.
+- While it is being controlled, Chrome shows the "… started debugging this browser" bar. If you close it, the extension reattaches on the next action. The popup's **Detach** button removes it.
+- Only one extension (one browser) is connected to the bridge at a time: a new connection replaces the previous one.
+- For a screenshot the tab is brought to the front, because a background tab is not rendered.
 
-## Sécurité
+## Security
 
-L'extension demande la permission `debugger`, qui donne un contrôle total des onglets. N'exposez jamais le pont sans jeton ni sans TLS, et n'utilisez que des clients MCP de confiance. Le popup affiche les dernières actions exécutées.
+The extension requests the `debugger` permission, which gives full control over tabs. Never expose the bridge without a token or without TLS, and only use MCP clients you trust. The popup shows the most recent actions.
 
-## Structure
+## Project structure
 
 ```
 extension/
-  manifest.json      MV3, permissions : debugger, tabs, storage, alarms
-  background.js      connexion WebSocket, exécution des outils via CDP
-  page-helpers.js    code injecté dans la page : snapshot, refs, localisation, texte/HTML…
-  popup.html/.js     réglages (URL, jeton), onglet contrôlé, journal d'activité
+  manifest.json      MV3, permissions: debugger, tabs, storage, alarms
+  background.js      WebSocket connection, runs the tools through CDP
+  page-helpers.js    code injected into the page: snapshot, refs, element lookup, text/HTML…
+  popup.html/.js     settings (URL, token), controlled tab, activity log
 server/
-  index.js           serveur MCP (Streamable HTTP + stdio) et pont WebSocket
+  index.js           MCP server (Streamable HTTP + stdio) and WebSocket bridge
 ```
+
+## Author
+
+Created by **Sébastien Paviot** ([@SebastienPaviot](https://github.com/SebastienPaviot)).

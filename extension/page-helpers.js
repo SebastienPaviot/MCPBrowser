@@ -1,3 +1,7 @@
+// MCP Browser Bridge — page helpers.
+// Author: Sébastien Paviot (https://github.com/SebastienPaviot)
+// Copyright (c) 2026 Sébastien Paviot
+//
 // Code injected into the page's main world through CDP Runtime.evaluate.
 // It is stringified, so it must be fully self-contained (no outer references).
 // It installs window.__mcp, a small toolkit used by the extension's background script.

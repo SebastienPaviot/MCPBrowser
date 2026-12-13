@@ -1,3 +1,7 @@
+// MCP Browser Bridge — extension popup (settings, controlled tab, activity log).
+// Author: Sébastien Paviot (https://github.com/SebastienPaviot)
+// Copyright (c) 2026 Sébastien Paviot
+
 const $ = (id) => document.getElementById(id);
 const send = (msg) => chrome.runtime.sendMessage(msg);
 let loaded = false;
@@ -12,10 +16,10 @@ async function refresh() {
     loaded = true;
   }
   $('dot').className = 'dot ' + s.status.state;
-  const labels = { connected: 'connecté', connecting: 'connexion…', disconnected: 'déconnecté', disabled: 'désactivé' };
+  const labels = { connected: 'connected', connecting: 'connecting…', disconnected: 'disconnected', disabled: 'disabled' };
   $('statusText').textContent = `— ${labels[s.status.state] || s.status.state}${s.status.detail && s.status.state !== 'connected' ? ` (${s.status.detail})` : ''}`;
   $('statusText').title = s.status.detail || '';
-  $('currentTab').textContent = s.currentTab ? `[${s.currentTab.id}] ${s.currentTab.title || ''} — ${s.currentTab.url}` : 'aucun (onglet actif par défaut)';
+  $('currentTab').textContent = s.currentTab ? `[${s.currentTab.id}] ${s.currentTab.title || ''} — ${s.currentTab.url}` : 'none (defaults to the active tab)';
   const ul = $('activity');
   ul.replaceChildren(
     ...(s.activity.length
@@ -25,7 +29,7 @@ async function refresh() {
           li.textContent = `${new Date(a.at).toLocaleTimeString()} ${a.ok ? '✓' : '✗'} ${a.method}${a.detail ? ' — ' + a.detail : ''}`;
           return li;
         })
-      : [Object.assign(document.createElement('li'), { className: 'muted', textContent: 'Aucune action pour le moment.' })]),
+      : [Object.assign(document.createElement('li'), { className: 'muted', textContent: 'No actions yet.' })]),
   );
 }
 

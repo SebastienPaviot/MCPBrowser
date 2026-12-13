@@ -1,4 +1,7 @@
 // MCP Browser Bridge — background service worker.
+// Author: Sébastien Paviot (https://github.com/SebastienPaviot)
+// Copyright (c) 2026 Sébastien Paviot
+//
 // Connects to the local/remote bridge server over WebSocket and executes tool calls
 // on browser tabs through the Chrome DevTools Protocol (chrome.debugger).
 
@@ -84,7 +87,7 @@ async function connect() {
   clearTimeout(reconnectTimer);
   if (!token) {
     // Without a token the server answers 401, and Chrome logs every failed attempt on the extension's error page.
-    setStatus('disconnected', 'Jeton manquant : collez-le dans le popup');
+    setStatus('disconnected', 'Missing token: paste it in the popup');
     return;
   }
   let url;
@@ -123,7 +126,7 @@ async function connect() {
       ev.code === 1008 || ev.code === 4001
         ? 'Rejected (bad token?)'
         : ev.code === 1006
-          ? 'Serveur injoignable ou jeton refusé (401)'
+          ? 'Server unreachable or token rejected (401)'
           : ev.reason || `closed (${ev.code})`;
     setStatus('disconnected', reason);
     scheduleReconnect();
