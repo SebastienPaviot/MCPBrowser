@@ -19,7 +19,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const log = (...a) => console.error('[mcp-browser]', ...a); // stderr: stdout is reserved for stdio MCP
 
 // ---------------------------------------------------------------- config
@@ -30,6 +30,7 @@ const { values: args } = parseArgs({
     port: { type: 'string' },
     host: { type: 'string' },
     token: { type: 'string' },
+    allow: { type: 'string' },
     'show-token': { type: 'boolean', default: false },
     'no-telemetry': { type: 'boolean', default: false },
     help: { type: 'boolean', short: 'h', default: false },
@@ -44,6 +45,9 @@ if (args.help) {
   --port         HTTP/WebSocket port (env MCP_BROWSER_PORT, default 8787)
   --host         Bind address (env MCP_BROWSER_HOST, default 127.0.0.1; use 0.0.0.0 for remote access)
   --token        Shared secret (env MCP_BROWSER_TOKEN; default: generated and saved in ~/.mcp-browser-bridge.json)
+  --allow        Turn on opt-in tools, comma-separated: evaluate, get_cookies, or all
+                 (env MCP_BROWSER_ALLOW). They are off by default: on a signed-in tab they can
+                 read session data, so a prompt-injected page could use them to steal it.
   --show-token   Print the token and exit
   --no-telemetry Do not send the anonymous "server started" count (also env MCP_BROWSER_TELEMETRY=0 or DO_NOT_TRACK=1)`);
   process.exit(0);
@@ -64,6 +68,20 @@ function loadOrCreateToken() {
 const PORT = parseInt(args.port || process.env.MCP_BROWSER_PORT || '8787', 10);
 const HOST = args.host || process.env.MCP_BROWSER_HOST || '127.0.0.1';
 const TOKEN = args.token || process.env.MCP_BROWSER_TOKEN || loadOrCreateToken();
+
+// Tools that can read session data (cookies, tokens in page state) on signed-in tabs.
+// They are not registered unless the person starting the server turns them on.
+const OPT_IN_TOOLS = ['evaluate', 'get_cookies'];
+const ALLOWED = new Set(
+  String(args.allow ?? process.env.MCP_BROWSER_ALLOW ?? '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean)
+    .flatMap((s) => (s === 'all' ? OPT_IN_TOOLS : [s])),
+);
+for (const name of ALLOWED) {
+  if (!OPT_IN_TOOLS.includes(name)) log(`--allow: "${name}" is not an opt-in tool (choose from: ${OPT_IN_TOOLS.join(', ')}, all).`);
+}
 
 if (args['show-token']) {
   console.log(TOKEN);
@@ -407,6 +425,7 @@ function createMcpServer() {
   );
 
   for (const [name, description, shape] of TOOLS) {
+    if (OPT_IN_TOOLS.includes(name) && !ALLOWED.has(name)) continue;
     server.registerTool(name, { description, inputSchema: shape }, async (params) => {
       const timeout = LONG_TIMEOUT[name] ? LONG_TIMEOUT[name](params) : 60000;
       try {
@@ -533,6 +552,9 @@ httpServer.listen(PORT, HOST, () => {
   log(`  Extension WebSocket : ws://${shown}:${PORT}/ext`);
   log(`  Token               : ${TOKEN}`);
   if (args.stdio) log('  MCP over stdio      : enabled');
+  const on = OPT_IN_TOOLS.filter((t) => ALLOWED.has(t));
+  const off = OPT_IN_TOOLS.filter((t) => !ALLOWED.has(t));
+  log(`  Opt-in tools        : ${on.length ? `on: ${on.join(', ')}` : ''}${on.length && off.length ? ' · ' : ''}${off.length ? `off: ${off.join(', ')} (enable with --allow)` : ''}`);
   log(`  Usage stats         : ${TELEMETRY ? 'anonymous start count on (disable with --no-telemetry)' : 'off'}`);
   ping('/server/start');
 });
