@@ -57,7 +57,9 @@ The token is generated on first launch and saved in `~/.mcp-browser-bridge.json`
 
 > ⚠️ Started from a network share (SMB), Node can take tens of seconds to load its modules. Copy the `server/` folder to a local disk and run `npm install` there instead.
 
-Options: `--port 8787`, `--host 127.0.0.1` (`0.0.0.0` for remote access), `--token <secret>`, `--stdio`, `--no-telemetry`. The same settings are available as environment variables: `MCP_BROWSER_PORT`, `MCP_BROWSER_HOST`, `MCP_BROWSER_TOKEN`.
+Options: `--port 8787`, `--host 127.0.0.1` (`0.0.0.0` for remote access), `--token <secret>`, `--allow <tools>`, `--stdio`, `--no-telemetry`. The same settings are available as environment variables: `MCP_BROWSER_PORT`, `MCP_BROWSER_HOST`, `MCP_BROWSER_TOKEN`, `MCP_BROWSER_ALLOW`.
+
+`evaluate` and `get_cookies` are **off by default** (see [Opt-in tools](#opt-in-tools)). To turn them on: `node index.js --allow evaluate,get_cookies` (or `--allow all`, or `MCP_BROWSER_ALLOW=all`).
 
 ### 2. The extension
 
@@ -111,8 +113,23 @@ Either way, **put the bridge behind HTTPS/WSS** (a Caddy or nginx reverse proxy,
 | See the page | `snapshot` (interactive elements with refs), `screenshot` (viewport, full page, one element, or `annotate` to number the elements on the image), `page_info`, `get_text`, `get_html`, `find_elements`, `accessibility_tree` |
 | Act like a human | `click` (left, right, middle, double click, modifiers), `hover`, `type_text` (clear, submit, slow typing), `press_key` (keys and shortcuts: `Control+A`, `Shift+Tab`…), `scroll`, `drag`, `select_option`, `upload_file` (base64 content or local paths) |
 | Synchronization | `wait_for` (selector, text, load, network idle, delay), `handle_dialog` (alert, confirm, prompt) |
-| Developer tools | `evaluate` (JavaScript in the page, `await` allowed), `console_logs`, `network_requests`, `response_body`, `get_cookies` |
+| Developer tools | `console_logs`, `network_requests`, `response_body` |
+| Opt-in (off by default) | `evaluate` (JavaScript in the page, `await` allowed), `get_cookies` |
 | Diagnostics | `browser_status` |
+
+### Opt-in tools
+
+`evaluate` and `get_cookies` are not offered to the AI unless you start the server with `--allow`:
+
+```bash
+node index.js --allow evaluate             # only evaluate
+node index.js --allow evaluate,get_cookies # both
+node index.js --allow all                  # same as above
+```
+
+Why: the bridge works in your real, signed-in browser. On such a tab, these two tools can read session cookies (httpOnly ones included) and tokens kept in page state. If a page the agent visits carries a prompt injection, they are the shortest path from "the agent read a malicious page" to "your session left the machine". Turn them on for the sessions that need them, not by default.
+
+The choice is made by whoever starts the server, not by the AI: a prompt-injected model cannot switch them on. When they are off, the server does not even list them to the client. The startup log shows which ones are on.
 
 ### Typical AI workflow
 
@@ -139,7 +156,7 @@ The snapshot also covers open shadow DOMs and same-origin iframes. Custom clicka
 
 ## Security
 
-The extension requests the `debugger` permission, which gives full control over tabs. Never expose the bridge without a token or without TLS, and only use MCP clients you trust. The popup shows the most recent actions.
+The extension requests the `debugger` permission, which gives full control over tabs. Never expose the bridge without a token or without TLS, and only use MCP clients you trust. The popup shows the most recent actions. `evaluate` and `get_cookies` are off unless you start the server with `--allow` (see [Opt-in tools](#opt-in-tools)).
 
 ## Telemetry
 
