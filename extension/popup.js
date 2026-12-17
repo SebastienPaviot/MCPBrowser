@@ -13,7 +13,8 @@ async function refresh() {
     $('serverUrl').value = s.settings.serverUrl;
     $('token').value = s.settings.token;
     $('enabled').checked = s.settings.enabled;
-    $('telemetry').checked = s.settings.telemetry;
+    // On by default: a background script from an older version sends no value, which must not read as "off".
+    $('telemetry').checked = s.settings.telemetry !== false;
     loaded = true;
   }
   $('dot').className = 'dot ' + s.status.state;
