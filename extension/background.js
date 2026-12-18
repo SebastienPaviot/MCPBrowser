@@ -87,9 +87,20 @@ function setCurrentTab(id) {
   chrome.storage.session.set({ currentTabId: id });
 }
 
-function logActivity(method, ok, detail = '') {
-  activity.unshift({ at: Date.now(), method, ok, detail: String(detail).slice(0, 200) });
+function logActivity(method, ok, detail = '', url = '') {
+  activity.unshift({ at: Date.now(), method, ok, detail: String(detail).slice(0, 200), url: String(url).slice(0, 500) });
   activity.length = Math.min(activity.length, 30);
+}
+
+// An action's reply starts with what it acted on ('Clicked [61] button "Buy"…') and ends with the
+// page that followed ('Page: "title" — url'). Keep both in the log, so a wrong click can be traced later.
+function actionTrace(result) {
+  const t = Array.isArray(result) && result[0] && result[0].type === 'text' ? result[0].text : '';
+  const lines = t.split('\n');
+  const page = lines.find((l, i) => i > 0 && l.startsWith('Page: '));
+  if (!page) return {};
+  const m = page.match(/ — (\S+)( \(still loading\))?$/);
+  return { detail: lines[0], url: m ? m[1] : '' };
 }
 
 function setStatus(state, detail = '') {
@@ -185,7 +196,8 @@ async function handleCall(msg) {
     if (!h) throw new Error(`Unknown method: ${msg.method}`);
     const result = await h(msg.params || {});
     send({ id: msg.id, result });
-    logActivity(msg.method, true);
+    const trace = actionTrace(result);
+    logActivity(msg.method, true, trace.detail, trace.url);
   } catch (e) {
     if (e && e.dialog) {
       send({ id: msg.id, result: text(dialogMessage(e.dialog, 'The action opened')) });

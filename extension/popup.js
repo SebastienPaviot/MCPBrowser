@@ -29,6 +29,13 @@ async function refresh() {
           const li = document.createElement('li');
           li.className = a.ok ? '' : 'err';
           li.textContent = `${new Date(a.at).toLocaleTimeString()} ${a.ok ? '✓' : '✗'} ${a.method}${a.detail ? ' — ' + a.detail : ''}`;
+          if (a.url) {
+            // The page the action led to, so a wrong click can be traced.
+            const url = document.createElement('div');
+            url.className = 'url';
+            url.textContent = '→ ' + a.url;
+            li.append(url);
+          }
           return li;
         })
       : [Object.assign(document.createElement('li'), { className: 'muted', textContent: 'No actions yet.' })]),
