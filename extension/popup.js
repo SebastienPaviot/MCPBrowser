@@ -72,5 +72,19 @@ $('detach').addEventListener('click', async () => {
   refresh();
 });
 
+// Both links open a pre-filled GitHub issue that the user reviews and submits. It only carries version
+// numbers: never the token, the server URL or the activity log, since issues are public.
+function issueUrl(title, body) {
+  return `${$('reportProblem').href.split('?')[0]}?${new URLSearchParams({ title, body })}`;
+}
+const chromeVersion = (navigator.userAgent.match(/Chrome\/(\d+)/) || [])[1] || '?';
+const versions = `Extension ${chrome.runtime.getManifest().version}, Chrome ${chromeVersion}, ${navigator.userAgentData?.platform || navigator.platform}`;
+const publicNote = '<!-- This issue is public: do not paste your token or private page content. -->';
+$('reportProblem').href = issueUrl(
+  'Problem: ',
+  `${publicNote}\n\n**What happened?**\n\n\n**What did you expect?**\n\n\n**How can I reproduce it?**\n\n\n**AI client** (Claude Code, Claude Desktop, Cursor…):\n\n**Versions:** ${versions}\n`,
+);
+$('suggestIdea').href = issueUrl('Idea: ', `${publicNote}\n\n**What would you like to do?**\n\n\n**How do you do it today?**\n\n\n**Versions:** ${versions}\n`);
+
 refresh();
 setInterval(refresh, 1000);
