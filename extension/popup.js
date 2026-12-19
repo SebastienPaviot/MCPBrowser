@@ -4,11 +4,50 @@
 
 const $ = (id) => document.getElementById(id);
 const send = (msg) => chrome.runtime.sendMessage(msg);
+const STATUS_LABELS = { connected: 'Connected', connecting: 'Connecting…', disconnected: 'Disconnected', disabled: 'Off' };
 let loaded = false;
+let shownActivity = '';
+
+const el = (tag, className, text = '') => Object.assign(document.createElement(tag), { className, textContent: text });
+
+// Text that may be cut on screen keeps its full version in the tooltip.
+function setText(node, text) {
+  node.textContent = text;
+  node.title = text;
+}
+
+function serverHost(url) {
+  try {
+    return new URL(url).host;
+  } catch (e) {
+    return url;
+  }
+}
+
+function activityItem(a) {
+  const li = el('li', a.ok ? '' : 'err');
+  const mark = el('span', 'mark', a.ok ? '✓' : '✗');
+  mark.setAttribute('aria-label', a.ok ? 'Done' : 'Failed');
+  mark.setAttribute('role', 'img');
+  li.append(mark, el('span', 'method', a.method), el('time', '', new Date(a.at).toLocaleTimeString()));
+  if (a.detail) {
+    const detail = el('div', 'detail cut');
+    setText(detail, a.detail);
+    li.append(detail);
+  }
+  if (a.url) {
+    // The page the action led to, so a wrong click can be traced.
+    const url = el('div', 'muted cut');
+    setText(url, '→ ' + a.url);
+    li.append(url);
+  }
+  return li;
+}
 
 async function refresh() {
   const s = await send({ type: 'getStatus' });
   if (!s) return;
+  const { state, detail } = s.status;
   if (!loaded) {
     $('serverUrl').value = s.settings.serverUrl;
     $('token').value = s.settings.token;
@@ -17,31 +56,25 @@ async function refresh() {
     $('enabled').checked = s.settings.enabled;
     // On by default: a background script from an older version sends no value, which must not read as "off".
     $('telemetry').checked = s.settings.telemetry !== false;
+    // Settings stay folded while the connection works. Decided once, so they never move under the user's cursor.
+    $('settings').open = state === 'disconnected' || state === 'disabled';
     loaded = true;
   }
-  $('dot').className = 'dot ' + s.status.state;
-  const labels = { connected: 'connected', connecting: 'connecting…', disconnected: 'disconnected', disabled: 'disabled' };
-  $('statusText').textContent = `— ${labels[s.status.state] || s.status.state}${s.status.detail && s.status.state !== 'connected' ? ` (${s.status.detail})` : ''}`;
-  $('statusText').title = s.status.detail || '';
-  $('currentTab').textContent = s.currentTab ? `[${s.currentTab.id}] ${s.currentTab.title || ''} — ${s.currentTab.url}` : 'none (defaults to the active tab)';
-  const ul = $('activity');
-  ul.replaceChildren(
-    ...(s.activity.length
-      ? s.activity.map((a) => {
-          const li = document.createElement('li');
-          li.className = a.ok ? '' : 'err';
-          li.textContent = `${new Date(a.at).toLocaleTimeString()} ${a.ok ? '✓' : '✗'} ${a.method}${a.detail ? ' — ' + a.detail : ''}`;
-          if (a.url) {
-            // The page the action led to, so a wrong click can be traced.
-            const url = document.createElement('div');
-            url.className = 'url';
-            url.textContent = '→ ' + a.url;
-            li.append(url);
-          }
-          return li;
-        })
-      : [Object.assign(document.createElement('li'), { className: 'muted', textContent: 'No actions yet.' })]),
-  );
+  const label = STATUS_LABELS[state] || state;
+  if ($('statusText').textContent !== label) $('statusText').textContent = label;
+  $('statusText').className = 'pill ' + state;
+  $('notice').hidden = state !== 'disconnected' || !detail;
+  $('notice').textContent = detail || '';
+  setText($('nameLabel'), s.settings.browserName || s.defaultName || 'Connection settings');
+  setText($('serverLabel'), serverHost(s.settings.serverUrl));
+  const tab = s.currentTab;
+  setText($('tabTitle'), tab ? tab.title || 'Untitled' : 'None yet');
+  setText($('tabUrl'), tab ? tab.url : 'The AI will start with the active tab');
+  // Rebuilt only when it changes, so the list keeps its scroll position and text selection.
+  const key = JSON.stringify(s.activity);
+  if (key === shownActivity) return;
+  shownActivity = key;
+  $('activity').replaceChildren(...(s.activity.length ? s.activity.map(activityItem) : [el('li', 'empty', 'No actions yet.')]));
 }
 
 $('save').addEventListener('click', async () => {
@@ -78,7 +111,9 @@ function issueUrl(title, body) {
   return `${$('reportProblem').href.split('?')[0]}?${new URLSearchParams({ title, body })}`;
 }
 const chromeVersion = (navigator.userAgent.match(/Chrome\/(\d+)/) || [])[1] || '?';
-const versions = `Extension ${chrome.runtime.getManifest().version}, Chrome ${chromeVersion}, ${navigator.userAgentData?.platform || navigator.platform}`;
+const extVersion = chrome.runtime.getManifest().version;
+$('version').textContent = `v${extVersion}`;
+const versions = `Extension ${extVersion}, Chrome ${chromeVersion}, ${navigator.userAgentData?.platform || navigator.platform}`;
 const publicNote = '<!-- This issue is public: do not paste your token or private page content. -->';
 $('reportProblem').href = issueUrl(
   'Problem: ',

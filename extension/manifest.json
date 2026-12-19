@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "MCP Browser Bridge",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "Lets an AI drive this browser through MCP: navigation, clicks, typing, screenshots, DOM, console, network.",
   "homepage_url": "https://github.com/SebastienPaviot/MCPBrowser",
   "minimum_chrome_version": "120",

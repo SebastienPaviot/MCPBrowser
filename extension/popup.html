@@ -9,62 +9,138 @@
   <meta charset="utf-8">
   <title>MCP Browser Bridge</title>
   <style>
-    :root { color-scheme: light dark; --muted: #6b7280; --border: #d1d5db; }
-    body { font: 13px/1.4 system-ui, sans-serif; width: 340px; margin: 0; padding: 12px; }
-    h1 { font-size: 14px; margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
-    .dot { width: 10px; height: 10px; border-radius: 50%; background: #9ca3af; flex: none; }
-    .dot.connected { background: #16a34a; } .dot.connecting { background: #ca8a04; } .dot.disconnected { background: #dc2626; }
-    #statusText { font-weight: normal; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    label { display: block; margin: 8px 0 2px; font-size: 12px; color: var(--muted); }
-    input[type=text], input[type=password] { width: 100%; box-sizing: border-box; padding: 5px 7px; border: 1px solid var(--border); border-radius: 5px; font: inherit; background: transparent; }
-    .row { display: flex; gap: 6px; margin-top: 10px; align-items: center; }
-    button { padding: 5px 10px; border: 1px solid var(--border); border-radius: 5px; background: transparent; font: inherit; cursor: pointer; }
-    button.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
-    .section { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); }
-    .tab { font-size: 12px; word-break: break-all; }
-    #activity { list-style: none; padding: 0; margin: 4px 0 0; max-height: 160px; overflow: auto; font: 11px/1.5 ui-monospace, monospace; }
-    #activity .err { color: #dc2626; }
-    #activity li { margin-bottom: 3px; }
-    #activity .url { color: var(--muted); padding-left: 2ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .muted { color: var(--muted); font-size: 12px; }
-    .links { display: flex; gap: 16px; font-size: 12px; }
-    .links a { color: inherit; }
+    :root {
+      color-scheme: light dark;
+      --bg: #f4f6fa; --card: #fff; --text: #111827; --muted: #5b6475; --border: #e1e5ec; --field: #c3cad6;
+      --accent: #2563eb; --accent-hover: #1d4ed8; --focus: #2563eb; --hover: #eef1f6;
+      --ok: #15803d; --ok-bg: #dcfce7; --wait: #92400e; --wait-bg: #fef3c7; --bad: #b91c1c; --bad-bg: #fee2e2; --off: #4b5563; --off-bg: #e5e7eb;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #14171d; --card: #1d2129; --text: #e8eaef; --muted: #a0a8b8; --border: #2e343f; --field: #4a5261;
+        --focus: #7aa5ff; --hover: #282d37;
+        --ok: #86efac; --ok-bg: #14361f; --wait: #fcd34d; --wait-bg: #3d2f0b; --bad: #fca5a5; --bad-bg: #431a1c; --off: #c3c9d4; --off-bg: #333945;
+      }
+    }
+    * { box-sizing: border-box; }
+    body { font: 13px/1.45 system-ui, sans-serif; width: 360px; margin: 0; padding: 14px; background: var(--bg); color: var(--text); }
+    :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+    header { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+    header img { width: 28px; height: 28px; flex: none; }
+    h1 { font-size: 15px; font-weight: 650; margin: 0; flex: 1; white-space: nowrap; }
+    .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 8px; border-radius: 99px; font-size: 12px; font-weight: 600; white-space: nowrap; color: var(--off); background: var(--off-bg); }
+    .pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+    .pill.connected { color: var(--ok); background: var(--ok-bg); }
+    .pill.connecting { color: var(--wait); background: var(--wait-bg); }
+    .pill.disconnected { color: var(--bad); background: var(--bad-bg); }
+    #notice { margin: 0 0 10px; padding: 8px 12px; border-radius: 8px; color: var(--bad); background: var(--bad-bg); font-size: 12px; overflow-wrap: anywhere; }
+
+    .card { margin-bottom: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+    h2 { font-size: 12px; font-weight: 600; color: var(--muted); margin: 0 0 6px; }
+    .muted { color: var(--muted); }
+    .cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    details.card { padding: 0; }
+    summary { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; cursor: pointer; list-style: none; }
+    summary::-webkit-details-marker { display: none; }
+    summary:hover { background: var(--hover); }
+    summary > div { flex: 1; min-width: 0; }
+    summary::after { content: ""; width: 7px; height: 7px; margin: -3px 4px 0; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); flex: none; }
+    details[open] summary::after { transform: rotate(-135deg); margin-top: 4px; }
+    #nameLabel { font-weight: 600; }
+    #serverLabel { font-size: 12px; }
+    .settings { padding: 2px 12px 12px; }
+
+    .field { display: block; margin-top: 10px; font-size: 12px; font-weight: 600; }
+    .hint { font-weight: normal; color: var(--muted); }
+    input[type=text], input[type=password] { display: block; width: 100%; margin-top: 4px; padding: 7px 9px; border: 1px solid var(--field); border-radius: 7px; font: 13px/1.4 system-ui, sans-serif; color: inherit; background: transparent; }
+    input::placeholder { color: var(--muted); opacity: 1; }
+    input[type=text]:focus, input[type=password]:focus { outline: 2px solid var(--focus); outline-offset: -1px; border-color: transparent; }
+    .check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+    .check input { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); }
+    #telemetryRow { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted); }
+
+    .row { display: flex; gap: 8px; align-items: center; justify-content: space-between; margin-top: 12px; }
+    .row.start { justify-content: flex-start; margin-top: 10px; }
+    button { padding: 6px 12px; border: 1px solid var(--field); border-radius: 7px; background: transparent; color: inherit; font: 500 13px/1.4 system-ui, sans-serif; cursor: pointer; }
+    button:hover { background: var(--hover); }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+
+    #tabTitle { font-weight: 600; }
+    #tabUrl { font-size: 12px; }
+
+    #activity { list-style: none; padding: 0; margin: 0; max-height: 190px; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--field) transparent; }
+    #activity li { display: grid; grid-template-columns: 16px 1fr auto; column-gap: 6px; padding: 6px 0; border-top: 1px solid var(--border); font-size: 12px; }
+    #activity li:first-child { border-top: 0; padding-top: 0; }
+    #activity .cut { grid-column: 2 / -1; }
+    #activity li:last-child { padding-bottom: 0; }
+    #activity .mark { font-weight: 700; color: var(--ok); }
+    #activity .err .mark, #activity .err .detail { color: var(--bad); }
+    #activity .method { font-weight: 600; }
+    #activity time { color: var(--muted); font-variant-numeric: tabular-nums; padding-right: 2px; }
+    #activity li.empty { display: block; color: var(--muted); }
+
+    footer { display: flex; align-items: center; gap: 14px; padding: 2px 2px 0; font-size: 12px; color: var(--muted); }
+    footer a { color: inherit; text-underline-offset: 2px; }
+    footer a:hover { color: var(--text); }
+    #version { margin-left: auto; }
   </style>
 </head>
 <body>
-  <h1><span id="dot" class="dot"></span> MCP Browser Bridge <span id="statusText"></span></h1>
+  <header>
+    <img src="icons/icon128.png" alt="">
+    <h1>MCP Browser Bridge</h1>
+    <span id="statusText" class="pill" role="status"></span>
+  </header>
+  <p id="notice" hidden></p>
 
-  <label for="serverUrl">Bridge server URL (WebSocket)</label>
-  <input id="serverUrl" type="text" placeholder="ws://127.0.0.1:8787/ext">
-  <label for="token">Token (printed when the server starts)</label>
-  <input id="token" type="password" placeholder="token">
-  <label for="browserName">Name of this browser (tells the AI which one it drives)</label>
-  <input id="browserName" type="text" maxlength="60" placeholder="e.g. Work laptop">
-  <div class="row">
-    <label style="margin:0;display:flex;gap:6px;align-items:center;color:inherit"><input id="enabled" type="checkbox"> Enabled</label>
-    <span style="flex:1"></span>
-    <button id="save" class="primary">Save &amp; connect</button>
-  </div>
-  <label class="muted" style="margin-top:8px;display:flex;gap:6px;align-items:center" title="Sends only event names such as install or daily active: no URL, page content, token or identifier."><input id="telemetry" type="checkbox"> Send anonymous usage stats</label>
+  <details id="settings" class="card">
+    <summary title="Connection settings">
+      <div>
+        <div id="nameLabel" class="cut">Connection settings</div>
+        <div id="serverLabel" class="cut muted"></div>
+      </div>
+    </summary>
+    <div class="settings">
+      <label class="field">Browser name <span class="hint">· tells the AI which one it drives</span>
+        <input id="browserName" type="text" maxlength="60" placeholder="e.g. Work laptop">
+      </label>
+      <label class="field">Server URL
+        <input id="serverUrl" type="text" placeholder="ws://127.0.0.1:8787/ext" spellcheck="false">
+      </label>
+      <label class="field">Token <span class="hint">· printed when the server starts</span>
+        <input id="token" type="password" placeholder="Paste the token here">
+      </label>
+      <div class="row">
+        <label class="check"><input id="enabled" type="checkbox"> Enabled</label>
+        <button id="save" class="primary">Save &amp; connect</button>
+      </div>
+      <label id="telemetryRow" class="check" title="Sends only event names such as install or daily active: no URL, page content, token or identifier."><input id="telemetry" type="checkbox"> Send anonymous usage stats</label>
+    </div>
+  </details>
 
-  <div class="section">
-    <div class="muted">Tab controlled by the AI:</div>
-    <div id="currentTab" class="tab">—</div>
-    <div class="row">
+  <section class="card">
+    <h2>Tab controlled by the AI</h2>
+    <div id="tabTitle" class="cut"></div>
+    <div id="tabUrl" class="cut muted"></div>
+    <div class="row start">
       <button id="controlThis">Control this tab</button>
       <button id="detach" title="Remove the debugging bar from every tab">Detach</button>
     </div>
-  </div>
+  </section>
 
-  <div class="section">
-    <div class="muted">Recent activity</div>
+  <section class="card">
+    <h2>Recent activity</h2>
     <ul id="activity"></ul>
-  </div>
+  </section>
 
-  <div class="section links">
+  <footer>
     <a id="reportProblem" href="https://github.com/SebastienPaviot/MCPBrowser/issues/new" target="_blank" rel="noopener">Report a problem</a>
     <a id="suggestIdea" href="https://github.com/SebastienPaviot/MCPBrowser/issues/new" target="_blank" rel="noopener">Suggest an idea</a>
-  </div>
+    <span id="version"></span>
+  </footer>
   <script src="popup.js"></script>
 </body>
 </html>
