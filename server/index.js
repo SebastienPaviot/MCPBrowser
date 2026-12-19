@@ -4,10 +4,12 @@
 // Copyright (c) 2026 Sébastien Paviot
 //
 // - Exposes an MCP server to AI clients (Streamable HTTP on /mcp, or stdio with --stdio).
-// - Accepts the Chrome extension on a WebSocket (/ext) and forwards tool calls to it.
+// - Accepts Chrome extensions on a WebSocket (/ext), one per browser, and forwards tool calls
+//   to the browser each MCP session works with.
 
 import http from 'node:http';
 import crypto from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -19,7 +21,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const log = (...a) => console.error('[mcp-browser]', ...a); // stderr: stdout is reserved for stdio MCP
 
 // ---------------------------------------------------------------- config
@@ -31,6 +33,7 @@ const { values: args } = parseArgs({
     host: { type: 'string' },
     token: { type: 'string' },
     allow: { type: 'string' },
+    browser: { type: 'string' },
     'show-token': { type: 'boolean', default: false },
     'no-telemetry': { type: 'boolean', default: false },
     help: { type: 'boolean', short: 'h', default: false },
@@ -38,7 +41,7 @@ const { values: args } = parseArgs({
 });
 
 if (args.help) {
-  console.error(`Usage: node index.js [--stdio] [--port 8787] [--host 127.0.0.1] [--token <secret>]
+  console.error(`Usage: node index.js [--stdio] [--port 8787] [--host 127.0.0.1] [--token <secret>] [--browser <name>]
 
   --stdio        Serve MCP over stdin/stdout (for clients that spawn the server).
                  The HTTP endpoint and the extension WebSocket are still started.
@@ -48,6 +51,9 @@ if (args.help) {
   --allow        Turn on opt-in tools, comma-separated: evaluate, get_cookies, or all
                  (env MCP_BROWSER_ALLOW). They are off by default: on a signed-in tab they can
                  read session data, so a prompt-injected page could use them to steal it.
+  --browser      Only drive the browser with this name, set in the extension popup (env MCP_BROWSER_NAME).
+                 Useful when several browsers connect to this bridge. An HTTP client can also pin
+                 its own session with /mcp?browser=<name>.
   --show-token   Print the token and exit
   --no-telemetry Do not send the anonymous "server started" count (also env MCP_BROWSER_TELEMETRY=0 or DO_NOT_TRACK=1)`);
   process.exit(0);
@@ -68,6 +74,10 @@ function loadOrCreateToken() {
 const PORT = parseInt(args.port || process.env.MCP_BROWSER_PORT || '8787', 10);
 const HOST = args.host || process.env.MCP_BROWSER_HOST || '127.0.0.1';
 const TOKEN = args.token || process.env.MCP_BROWSER_TOKEN || loadOrCreateToken();
+
+// Browser names come from the extension popup and end up in text the AI reads: keep them short and on one line.
+const cleanName = (s) => String(s ?? '').replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, 60);
+const PINNED_BROWSER = cleanName(args.browser ?? process.env.MCP_BROWSER_NAME);
 
 // Tools that can read session data (cookies, tokens in page state) on signed-in tabs.
 // They are not registered unless the person starting the server turns them on.
@@ -113,90 +123,20 @@ function tokenOk(candidate) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-// ---------------------------------------------------------------- extension bridge
+// ---------------------------------------------------------------- browsers
 
-class ExtensionBridge {
-  constructor() {
-    this.ws = null;
-    this.info = null;
+// Extensions older than 1.2.0 send no id: they share this one, so the newest replaces the previous one as before.
+const LEGACY_ID = 'legacy';
+
+// One connected browser (one extension in one Chrome profile).
+class Browser {
+  constructor(id, name, ws, info) {
+    Object.assign(this, { id, name, ws, info });
     this.pending = new Map();
     this.nextId = 1;
-    this.waiters = new Set();
   }
 
-  get connected() {
-    return !!this.ws && this.ws.readyState === 1;
-  }
-
-  attach(ws, req) {
-    if (this.ws) {
-      log('A new extension connection replaces the previous one.');
-      try {
-        this.ws.close(4000, 'Replaced by a newer connection');
-      } catch (e) {}
-    }
-    this.ws = ws;
-    this.info = { since: new Date().toISOString(), remote: req.socket.remoteAddress };
-    log(`Extension connected from ${req.socket.remoteAddress}`);
-    for (const w of this.waiters) w();
-    this.waiters.clear();
-
-    ws.on('message', (data) => {
-      let msg;
-      try {
-        msg = JSON.parse(data.toString());
-      } catch (e) {
-        return;
-      }
-      if (msg.type === 'hello') {
-        Object.assign(this.info, { version: msg.version, userAgent: msg.userAgent });
-        log(`Extension v${msg.version} — ${msg.userAgent}`);
-        return;
-      }
-      if (msg.type === 'keepalive') return;
-      const p = msg.id != null && this.pending.get(msg.id);
-      if (!p) return;
-      this.pending.delete(msg.id);
-      clearTimeout(p.timer);
-      if (msg.error) p.reject(new Error(msg.error));
-      else p.resolve(msg.result);
-    });
-
-    ws.on('close', () => {
-      if (this.ws !== ws) return;
-      this.ws = null;
-      log('Extension disconnected.');
-      for (const [id, p] of this.pending) {
-        clearTimeout(p.timer);
-        p.reject(new Error('The browser extension disconnected during the call.'));
-        this.pending.delete(id);
-      }
-    });
-    ws.on('error', (e) => log('Extension socket error:', e.message));
-  }
-
-  waitForConnection(ms) {
-    if (this.connected) return Promise.resolve(true);
-    return new Promise((resolve) => {
-      const done = () => {
-        clearTimeout(t);
-        resolve(true);
-      };
-      const t = setTimeout(() => {
-        this.waiters.delete(done);
-        resolve(false);
-      }, ms);
-      this.waiters.add(done);
-    });
-  }
-
-  async call(method, params, timeoutMs = 60000) {
-    if (!(await this.waitForConnection(5000))) {
-      throw new Error(
-        'The Chrome extension is not connected. Open Chrome, make sure the "MCP Browser Bridge" extension is installed and enabled, ' +
-          `and that its popup points to ws://<this-server>:${PORT}/ext with the right token.`,
-      );
-    }
+  call(method, params, timeoutMs = 60000) {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -207,9 +147,164 @@ class ExtensionBridge {
       this.ws.send(JSON.stringify({ type: 'call', id, method, params }));
     });
   }
+
+  settle(msg) {
+    const p = msg.id != null && this.pending.get(msg.id);
+    if (!p) return;
+    this.pending.delete(msg.id);
+    clearTimeout(p.timer);
+    if (msg.error) p.reject(new Error(msg.error));
+    else p.resolve(msg.result);
+  }
+
+  failPending() {
+    for (const p of this.pending.values()) {
+      clearTimeout(p.timer);
+      p.reject(new Error('The browser extension disconnected during the call.'));
+    }
+    this.pending.clear();
+  }
 }
 
-const bridge = new ExtensionBridge();
+// All connected browsers. Emits "change" when one connects.
+class BrowserHub extends EventEmitter {
+  constructor() {
+    super();
+    this.setMaxListeners(0); // one listener per call waiting for a browser
+    this.browsers = new Map(); // id -> Browser
+  }
+
+  get size() {
+    return this.browsers.size;
+  }
+
+  list() {
+    return [...this.browsers.values()];
+  }
+
+  // The name, plus the start of the id when another connected browser has the same name.
+  label(browser) {
+    const same = this.list().filter((b) => b.name.toLowerCase() === browser.name.toLowerCase());
+    return same.length > 1 ? `"${browser.name}" (id ${browser.id.slice(0, 8)})` : `"${browser.name}"`;
+  }
+
+  labels() {
+    return this.list().map((b) => this.label(b)).join(', ');
+  }
+
+  // Browsers matching a name (case-insensitive) or, failing that, the start of an id.
+  find(query) {
+    const q = cleanName(query).toLowerCase();
+    const byName = this.list().filter((b) => b.name.toLowerCase() === q);
+    if (byName.length || q.length < 4) return byName;
+    return this.list().filter((b) => b.id.toLowerCase().startsWith(q));
+  }
+
+  attach(ws, req) {
+    let browser = null; // known once the extension has said hello
+    ws.on('message', (data) => {
+      let msg;
+      try {
+        msg = JSON.parse(data.toString());
+      } catch (e) {
+        return;
+      }
+      if (msg.type === 'hello' && !browser) browser = this.register(ws, req, msg);
+      else if (browser && msg.type !== 'keepalive') browser.settle(msg);
+    });
+    ws.on('close', () => {
+      if (!browser) return;
+      browser.failPending();
+      if (this.browsers.get(browser.id) !== browser) return; // already replaced
+      this.browsers.delete(browser.id);
+      log(`Browser "${browser.name}" disconnected.`);
+    });
+    ws.on('error', (e) => log('Extension socket error:', e.message));
+  }
+
+  register(ws, req, hello) {
+    const id = /^[\w-]{8,64}$/.test(hello.browserId || '') ? hello.browserId : LEGACY_ID;
+    const browser = new Browser(id, cleanName(hello.name) || 'Unnamed browser', ws, {
+      since: new Date().toISOString(),
+      version: hello.version,
+      userAgent: hello.userAgent,
+    });
+    const previous = this.browsers.get(id);
+    this.browsers.set(id, browser);
+    if (previous) {
+      log(`Browser "${previous.name}" connected again: the new connection replaces the previous one.`);
+      previous.failPending();
+      previous.ws.close(4000, 'Replaced by a newer connection');
+    }
+    log(`Browser "${browser.name}" connected from ${req.socket.remoteAddress} (extension v${hello.version}, ${hello.userAgent})`);
+    this.emit('change');
+    return browser;
+  }
+}
+
+const hub = new BrowserHub();
+
+// Which browser an MCP session works with. It never guesses between several browsers, and never
+// moves to another one by itself: acting in the wrong signed-in browser is worse than an error.
+class BrowserChoice {
+  constructor(pin) {
+    this.pin = pin; // name set by the person who configured the server or the client, not by the AI
+    this.current = null; // last Browser used (a newer connection of the same browser has the same id)
+  }
+
+  // -> { browser } or { error, wait } (wait: the browser may still be reconnecting)
+  look() {
+    if (this.pin) {
+      const found = hub.find(this.pin);
+      if (found.length === 1) return { browser: found[0] };
+      if (found.length) return { error: `Several connected browsers are named "${this.pin}", and this session only drives that one. Give them different names in the extension popup.` };
+      return {
+        wait: true,
+        error: `The browser "${this.pin}" is not connected, and this session only drives that one. Open it and check its name in the "MCP Browser Bridge" extension popup.`,
+      };
+    }
+    if (this.current) {
+      const browser = hub.browsers.get(this.current.id);
+      if (browser) return { browser };
+      const others = hub.size ? ` Connected now: ${hub.labels()}. To work in another browser, call select_browser.` : '';
+      return { wait: true, error: `The browser "${this.current.name}" used by this session is no longer connected.${others}` };
+    }
+    if (hub.size === 1) return { browser: hub.list()[0] };
+    if (hub.size) return { error: `Several browsers are connected: ${hub.labels()}. Call select_browser to choose one; if the user did not say which, ask them.` };
+    return {
+      wait: true,
+      error:
+        'The Chrome extension is not connected. Open Chrome, make sure the "MCP Browser Bridge" extension is installed and enabled, ' +
+        `and that its popup points to ws://<this-server>:${PORT}/ext with the right token.`,
+    };
+  }
+
+  async get(waitMs = 5000) {
+    const deadline = Date.now() + waitMs;
+    for (;;) {
+      const { browser, error, wait } = this.look();
+      if (browser) return (this.current = browser);
+      const left = deadline - Date.now();
+      if (!wait || left <= 0) throw new Error(error);
+      await new Promise((resolve) => {
+        const done = () => {
+          clearTimeout(t);
+          hub.off('change', done);
+          resolve();
+        };
+        const t = setTimeout(done, left);
+        hub.on('change', done);
+      });
+    }
+  }
+
+  select(query) {
+    const found = hub.find(query);
+    if (found.length === 1) return (this.current = found[0]);
+    if (found.length) throw new Error(`Several browsers match "${cleanName(query)}": ${found.map((b) => hub.label(b)).join(', ')}. Use the id.`);
+    throw new Error(`No connected browser is named "${cleanName(query)}". Connected: ${hub.labels() || 'none'}.`);
+  }
+}
 
 // ---------------------------------------------------------------- tools
 
@@ -403,36 +498,67 @@ const LONG_TIMEOUT = { wait_for: (p) => (p.timeoutMs || 10000) + 20000, navigate
 const INSTRUCTIONS = `This server controls a real Chrome browser tab like a human would.
 Typical loop: snapshot (or screenshot with annotate=true) -> act with refs (click, type_text, select_option, press_key, scroll...) -> check the result (the action reply summarizes the page; take a new snapshot/screenshot when the page changed).
 Prefer refs over coordinates. Use coordinates from a viewport screenshot only for canvas/cross-origin iframes where no ref exists.
-If a JavaScript dialog opens, call handle_dialog. If a click opens a new tab, use select_tab.`;
+If a JavaScript dialog opens, call handle_dialog. If a click opens a new tab, use select_tab.
+Several browsers (computers or Chrome profiles) can be connected: browser_status names them, select_browser chooses one for this session.`;
 
-function createMcpServer() {
+const textBlock = (text) => ({ type: 'text', text });
+const errorResult = (e) => ({ content: [textBlock(`Error: ${e.message}`)], isError: true });
+
+function createMcpServer(pin = PINNED_BROWSER) {
   const server = new McpServer({ name: 'mcp-browser-bridge', version: VERSION }, { instructions: INSTRUCTIONS });
+  const choice = new BrowserChoice(pin);
+
+  const describe = async (browser) => {
+    const content = await browser.call('status', {}, 10000);
+    const lines = [`Browser: ${hub.label(browser)} — ${browser.info.userAgent || '?'} (connected since ${browser.info.since})`];
+    if (pin) lines.push('This session only drives this browser.');
+    else if (hub.size > 1) lines.push(`All connected browsers: ${hub.labels()}. select_browser switches this session to another one.`);
+    return { content: [...content, textBlock(lines.join('\n'))] };
+  };
 
   server.registerTool(
     'browser_status',
-    { description: 'Check that the Chrome extension is connected and which tab is controlled.', inputSchema: {} },
+    { description: 'Check which browser (name) and which tab this session controls, and list the other connected browsers.', inputSchema: {} },
     async () => {
-      if (!bridge.connected) {
-        return { content: [{ type: 'text', text: `Extension NOT connected. It must connect to ws://<server>:${PORT}/ext with the token.` }] };
-      }
+      const { browser, error } = choice.look();
+      if (!browser) return { content: [textBlock(error)] };
       try {
-        const content = await bridge.call('status', {}, 10000);
-        return { content: [...content, { type: 'text', text: `Browser: ${bridge.info.userAgent || '?'} (connected since ${bridge.info.since})` }] };
+        return await describe(browser);
       } catch (e) {
-        return { content: [{ type: 'text', text: `Error: ${e.message}` }], isError: true };
+        return errorResult(e);
       }
     },
   );
+
+  // A pinned session has no way to switch: the choice was made by the person who set it up.
+  if (!pin) {
+    server.registerTool(
+      'select_browser',
+      {
+        description: 'Choose which connected browser (computer or Chrome profile) this session controls, when there are several. browser_status lists them.',
+        inputSchema: { browser: z.string().describe('Browser name, or the start of its id if two share a name.') },
+      },
+      async ({ browser }) => {
+        try {
+          return await describe(choice.select(browser));
+        } catch (e) {
+          return errorResult(e);
+        }
+      },
+    );
+  }
 
   for (const [name, description, shape] of TOOLS) {
     if (OPT_IN_TOOLS.includes(name) && !ALLOWED.has(name)) continue;
     server.registerTool(name, { description, inputSchema: shape }, async (params) => {
       const timeout = LONG_TIMEOUT[name] ? LONG_TIMEOUT[name](params) : 60000;
       try {
-        const content = await bridge.call(name, params, timeout);
-        return { content };
+        const browser = await choice.get();
+        const content = await browser.call(name, params, timeout);
+        // With several browsers connected, always say which one acted.
+        return { content: hub.size > 1 ? [...content, textBlock(`Browser: ${hub.label(browser)}`)] : content };
       } catch (e) {
-        return { content: [{ type: 'text', text: `Error: ${e.message}` }], isError: true };
+        return errorResult(e);
       }
     });
   }
@@ -471,7 +597,7 @@ function sendJson(res, status, obj) {
   res.end(JSON.stringify(obj));
 }
 
-async function handleMcp(req, res) {
+async function handleMcp(req, res, browserName) {
   let body;
   if (req.method === 'POST') {
     try {
@@ -497,7 +623,8 @@ async function handleMcp(req, res) {
     transport.onclose = () => {
       if (transport.sessionId) transports.delete(transport.sessionId);
     };
-    await createMcpServer().connect(transport);
+    // --browser, set by whoever runs the server, wins over the client's ?browser=.
+    await createMcpServer(PINNED_BROWSER || browserName).connect(transport);
   }
   await transport.handleRequest(req, res, body);
 }
@@ -509,13 +636,14 @@ const httpServer = http.createServer(async (req, res) => {
       const auth = req.headers.authorization || '';
       const given = auth.startsWith('Bearer ') ? auth.slice(7).trim() : url.searchParams.get('token');
       if (!tokenOk(given)) return sendJson(res, 401, { error: 'Unauthorized: send "Authorization: Bearer <token>" or ?token=<token>' });
-      return await handleMcp(req, res);
+      return await handleMcp(req, res, cleanName(url.searchParams.get('browser')));
     }
     if (url.pathname === '/' || url.pathname === '/health') {
       return sendJson(res, 200, {
         name: 'mcp-browser-bridge',
         version: VERSION,
-        extensionConnected: bridge.connected,
+        extensionConnected: hub.size > 0,
+        browsers: hub.size,
         mcpSessions: transports.size,
       });
     }
@@ -535,7 +663,7 @@ httpServer.on('upgrade', (req, socket, head) => {
     socket.destroy();
     return;
   }
-  wss.handleUpgrade(req, socket, head, (ws) => bridge.attach(ws, req));
+  wss.handleUpgrade(req, socket, head, (ws) => hub.attach(ws, req));
 });
 
 httpServer.on('error', (e) => {
@@ -555,6 +683,7 @@ httpServer.listen(PORT, HOST, () => {
   const on = OPT_IN_TOOLS.filter((t) => ALLOWED.has(t));
   const off = OPT_IN_TOOLS.filter((t) => !ALLOWED.has(t));
   log(`  Opt-in tools        : ${on.length ? `on: ${on.join(', ')}` : ''}${on.length && off.length ? ' · ' : ''}${off.length ? `off: ${off.join(', ')} (enable with --allow)` : ''}`);
+  if (PINNED_BROWSER) log(`  Only drives         : "${PINNED_BROWSER}"`);
   log(`  Usage stats         : ${TELEMETRY ? 'anonymous start count on (disable with --no-telemetry)' : 'off'}`);
   ping('/server/start');
 });

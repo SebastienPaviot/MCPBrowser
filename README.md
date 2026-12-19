@@ -24,6 +24,7 @@ A Chrome extension and an MCP server that let an AI (Claude Code, Claude Desktop
 - **Real input events.** Clicks, keystrokes and drag and drop go through the Chrome DevTools Protocol, so they are `isTrusted` events that sites treat like a human's.
 - **A view of the page built for an AI.** A compact text `snapshot` with numbered refs, or an annotated screenshot where every clickable element carries its number.
 - **Local or remote.** The bridge runs next to the browser or on a server, protected by a token.
+- **Several browsers, never mixed up.** Name each computer or Chrome profile; the AI works in the one you chose and never switches by itself.
 
 ## Architecture
 
@@ -57,7 +58,7 @@ The token is generated on first launch and saved in `~/.mcp-browser-bridge.json`
 
 > ⚠️ Started from a network share (SMB), Node can take tens of seconds to load its modules. Copy the `server/` folder to a local disk and run `npm install` there instead.
 
-Options: `--port 8787`, `--host 127.0.0.1` (`0.0.0.0` for remote access), `--token <secret>`, `--allow <tools>`, `--stdio`, `--no-telemetry`. The same settings are available as environment variables: `MCP_BROWSER_PORT`, `MCP_BROWSER_HOST`, `MCP_BROWSER_TOKEN`, `MCP_BROWSER_ALLOW`.
+Options: `--port 8787`, `--host 127.0.0.1` (`0.0.0.0` for remote access), `--token <secret>`, `--allow <tools>`, `--browser <name>`, `--stdio`, `--no-telemetry`. The same settings are available as environment variables: `MCP_BROWSER_PORT`, `MCP_BROWSER_HOST`, `MCP_BROWSER_TOKEN`, `MCP_BROWSER_ALLOW`, `MCP_BROWSER_NAME` (for `--browser`).
 
 `evaluate` and `get_cookies` are **off by default** (see [Opt-in tools](#opt-in-tools)). To turn them on: `node index.js --allow evaluate,get_cookies` (or `--allow all`, or `MCP_BROWSER_ALLOW=all`).
 
@@ -67,7 +68,7 @@ Options: `--port 8787`, `--host 127.0.0.1` (`0.0.0.0` for remote access), `--tok
 2. Click **Load unpacked** and select the `extension/` folder.
 3. Click the extension's icon, paste the **token**, check the URL (`ws://127.0.0.1:8787/ext`), then click **Save & connect**.
 
-Instead of pasting the token, you can create `extension/config.json` (`{"token": "<TOKEN>"}`, optionally with `"serverUrl"`). This file takes precedence over the popup settings; it is excluded from git because it holds the token.
+Instead of pasting the token, you can create `extension/config.json` (`{"token": "<TOKEN>"}`, optionally with `"serverUrl"` and `"browserName"`). This file takes precedence over the popup settings; it is excluded from git because it holds the token.
 
 The icon badge shows a green **ON** when the extension is connected. It reconnects on its own when the server restarts.
 
@@ -105,6 +106,28 @@ The bridge can run on a different machine from the browser (a VPS, for example):
 
 Either way, **put the bridge behind HTTPS/WSS** (a Caddy or nginx reverse proxy, Cloudflare Tunnel, Tailscale…). The token is the only lock: anyone who has it controls your browser, including your cookies and signed-in sessions.
 
+## Several browsers
+
+Several browsers can use the same bridge: two computers, or two Chrome profiles (work and personal). Install the extension in each one, with the same server URL and token, and give each a **name** in the popup, for example `Work laptop`. Without a name, it shows up as something like "Google Chrome on Windows".
+
+- **One browser connected:** nothing to do, the AI uses it.
+- **Several connected:** the AI has to choose one with `select_browser` before it can act ("use my work laptop"). It gets an error rather than a guess, and each reply says which browser acted.
+- **A session keeps its browser.** If that browser disconnects, the AI gets an error; it never moves to another one by itself. Two AI sessions can work in two browsers at the same time.
+
+To lock a session to one browser, so that the AI cannot switch at all:
+
+```bash
+# for every client of this server
+node index.js --browser "Work laptop"
+
+# or for one client only, in its MCP URL
+claude mcp add --transport http browser "http://127.0.0.1:8787/mcp?browser=Work%20laptop" --header "Authorization: Bearer <TOKEN>"
+```
+
+This avoids mix-ups; it is not an access control. Anyone with the token can connect without `?browser=` and reach every connected browser.
+
+Both the server and the extension need version 1.2.0. Older extensions still work, but only one of them at a time.
+
 ## MCP tools
 
 | Category | Tools |
@@ -115,7 +138,7 @@ Either way, **put the bridge behind HTTPS/WSS** (a Caddy or nginx reverse proxy,
 | Synchronization | `wait_for` (selector, text, load, network idle, delay), `handle_dialog` (alert, confirm, prompt) |
 | Developer tools | `console_logs`, `network_requests`, `response_body` |
 | Opt-in (off by default) | `evaluate` (JavaScript in the page, `await` allowed), `get_cookies` |
-| Diagnostics | `browser_status` |
+| Browsers | `browser_status` (the browser and tab in use, the others connected), `select_browser` (not offered when the session is locked to one browser) |
 
 ### Opt-in tools
 
@@ -151,7 +174,6 @@ The snapshot also covers open shadow DOMs and same-origin iframes. Custom clicka
 - Browser-internal pages (`chrome://…`, the Chrome Web Store) cannot be controlled: Chrome forbids it.
 - The content of **cross-origin** iframes does not appear in the snapshot. You can still click and type in them with coordinates taken from a screenshot.
 - While it is being controlled, Chrome shows the "… started debugging this browser" bar. If you close it, the extension reattaches on the next action. The popup's **Detach** button removes it.
-- Only one extension (one browser) is connected to the bridge at a time: a new connection replaces the previous one.
 - For a screenshot the tab is brought to the front, because a background tab is not rendered.
 
 ## Security
@@ -171,7 +193,7 @@ What is sent, and nothing else:
 | `/extension/active` | at most once a day, when the extension connects to a bridge |
 | `/server/start` | the bridge server starts |
 
-No URL you visit, no page content, no token, no host name, no identifier. Like any web request, GoatCounter sees the IP address and browser user agent, which it uses for country and browser statistics without storing them as such.
+No URL you visit, no page content, no token, no host name, no browser name, no identifier. Like any web request, GoatCounter sees the IP address and browser user agent, which it uses for country and browser statistics without storing them as such.
 
 To turn it off:
 
@@ -185,7 +207,7 @@ extension/
   manifest.json      MV3, permissions: debugger, tabs, storage, alarms
   background.js      WebSocket connection, runs the tools through CDP
   page-helpers.js    code injected into the page: snapshot, refs, element lookup, text/HTML…
-  popup.html/.js     settings (URL, token), controlled tab, activity log
+  popup.html/.js     settings (URL, token, browser name), controlled tab, activity log
 server/
   index.js           MCP server (Streamable HTTP + stdio) and WebSocket bridge
 ```
