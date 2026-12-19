@@ -9,7 +9,7 @@ import { installMcpHelpers } from './page-helpers.js';
 
 const HELPERS_SRC = `(${installMcpHelpers.toString()})();`;
 const EXT_VERSION = chrome.runtime.getManifest().version;
-const DEFAULTS = { serverUrl: 'ws://127.0.0.1:8787/ext', token: '', enabled: true, telemetry: true };
+const DEFAULTS = { serverUrl: 'ws://127.0.0.1:8787/ext', token: '', browserName: '', enabled: true, telemetry: true };
 const TELEMETRY_URL = 'https://sebpaviot.goatcounter.com/count';
 
 let ws = null;
@@ -57,6 +57,30 @@ async function getFileDefaults() {
 async function getSettings() {
   // config.json (written by the installer) wins over the popup, so a mistyped token saved there cannot shadow it.
   return { ...DEFAULTS, ...(await chrome.storage.local.get(Object.keys(DEFAULTS))), ...(await getFileDefaults()) };
+}
+
+// ---------------------------------------------------------------- browser identity
+// A bridge can have several browsers connected. The name is what the AI and the user see; the random
+// id tells a reconnection of this browser from another browser. Both only go to the user's own bridge.
+
+let browserIdPromise = null;
+function getBrowserId() {
+  browserIdPromise ??= (async () => {
+    const { browserId } = await chrome.storage.local.get('browserId');
+    if (browserId) return browserId;
+    const id = crypto.randomUUID();
+    await chrome.storage.local.set({ browserId: id });
+    return id;
+  })();
+  return browserIdPromise;
+}
+
+// Name used until the user sets one in the popup, e.g. "Google Chrome on Windows".
+function defaultBrowserName() {
+  const ua = navigator.userAgentData;
+  const brands = (ua?.brands || []).map((b) => b.brand).filter((b) => !/not.*brand/i.test(b));
+  const brand = brands.find((b) => b !== 'Chromium') || brands[0] || 'Chrome';
+  return ua?.platform ? `${brand} on ${ua.platform}` : brand;
 }
 
 // ---------------------------------------------------------------- telemetry
@@ -113,7 +137,7 @@ function setStatus(state, detail = '') {
 // ---------------------------------------------------------------- connection
 
 async function connect() {
-  const { serverUrl, token, enabled } = await getSettings();
+  const [{ serverUrl, token, enabled, browserName }, browserId] = await Promise.all([getSettings(), getBrowserId()]);
   if (!enabled) {
     setStatus('disabled');
     return;
@@ -139,7 +163,7 @@ async function connect() {
   sock.onopen = () => {
     backoff = 1000;
     setStatus('connected', serverUrl);
-    send({ type: 'hello', version: EXT_VERSION, userAgent: navigator.userAgent });
+    send({ type: 'hello', version: EXT_VERSION, userAgent: navigator.userAgent, browserId, name: browserName || defaultBrowserName() });
     pingDailyActive();
     clearInterval(keepaliveTimer);
     // Activity on the socket keeps the MV3 service worker alive (Chrome 116+).
@@ -1142,7 +1166,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case 'getStatus': {
         const settings = await getSettings();
         const tab = currentTabId != null ? await chrome.tabs.get(currentTabId).catch(() => null) : null;
-        return { status, settings, activity, currentTab: tab && { id: tab.id, title: tab.title, url: tab.url } };
+        return { status, settings, defaultName: defaultBrowserName(), activity, currentTab: tab && { id: tab.id, title: tab.title, url: tab.url } };
       }
       case 'saveSettings':
         await chrome.storage.local.set(msg.settings);

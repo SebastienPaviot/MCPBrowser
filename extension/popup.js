@@ -12,6 +12,8 @@ async function refresh() {
   if (!loaded) {
     $('serverUrl').value = s.settings.serverUrl;
     $('token').value = s.settings.token;
+    $('browserName').value = s.settings.browserName || '';
+    if (s.defaultName) $('browserName').placeholder = s.defaultName;
     $('enabled').checked = s.settings.enabled;
     // On by default: a background script from an older version sends no value, which must not read as "off".
     $('telemetry').checked = s.settings.telemetry !== false;
@@ -48,6 +50,7 @@ $('save').addEventListener('click', async () => {
     settings: {
       serverUrl: $('serverUrl').value.trim(),
       token: $('token').value.trim(),
+      browserName: $('browserName').value.trim(),
       enabled: $('enabled').checked,
       telemetry: $('telemetry').checked,
     },
