@@ -27,6 +27,8 @@
     #activity li { margin-bottom: 3px; }
     #activity .url { color: var(--muted); padding-left: 2ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .muted { color: var(--muted); font-size: 12px; }
+    .links { display: flex; gap: 16px; font-size: 12px; }
+    .links a { color: inherit; }
   </style>
 </head>
 <body>
@@ -57,6 +59,11 @@
   <div class="section">
     <div class="muted">Recent activity</div>
     <ul id="activity"></ul>
+  </div>
+
+  <div class="section links">
+    <a id="reportProblem" href="https://github.com/SebastienPaviot/MCPBrowser/issues/new" target="_blank" rel="noopener">Report a problem</a>
+    <a id="suggestIdea" href="https://github.com/SebastienPaviot/MCPBrowser/issues/new" target="_blank" rel="noopener">Suggest an idea</a>
   </div>
   <script src="popup.js"></script>
 </body>
