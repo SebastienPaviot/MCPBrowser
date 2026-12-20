@@ -218,6 +218,10 @@ Created by **Sébastien Paviot** ([@SebastienPaviot](https://github.com/Sebastie
 
 I write about this project and other AI experiments on Medium: [medium.com/@paviot.sebastien](https://medium.com/@paviot.sebastien).
 
+## Feedback and ideas
+
+Something broken, or a feature you would like? [Open an issue](https://github.com/SebastienPaviot/MCPBrowser/issues/new/choose). You need a free GitHub account, and issues are public.
+
 ## License
 
 [MIT](LICENSE) © Sébastien Paviot
