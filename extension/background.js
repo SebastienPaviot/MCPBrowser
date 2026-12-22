@@ -262,15 +262,19 @@ async function ensureAttached(tabId) {
   if (RESTRICTED.test(url)) {
     throw new Error(`Cannot control this page (${url || 'internal page'}): browser-internal pages are off limits. Use navigate to open a regular web page first.`);
   }
+  let reattached = false;
   try {
     await chrome.debugger.attach({ tabId }, '1.3');
   } catch (e) {
     if (!/already attached/i.test(e.message)) throw new Error(`Cannot attach to tab ${tabId}: ${e.message}`);
+    reattached = true;
   }
   const st = {
     logs: [],
     network: new Map(),
     inflight: new Map(),
+    workers: new Map(), // child sessionId -> { key, type }
+    workerCount: 0,
     dialog: null,
     dialogWaiters: new Set(),
     dragData: null,
@@ -281,7 +285,24 @@ async function ensureAttached(tabId) {
       chrome.debugger.sendCommand({ tabId }, m).catch(() => {}),
     ),
   );
+  // Workers announced before this service worker restarted are not announced again: turn auto-attach off first.
+  if (reattached) await autoAttachWorkers({ tabId }, false);
+  await autoAttachWorkers({ tabId });
   return st;
+}
+
+// Requests made by workers are only reported on the worker's own debugger session (needs Chrome 125).
+// Workers are not paused on start, so a page never hangs on us; their very first requests can be missed.
+function autoAttachWorkers(target, autoAttach = true) {
+  return chrome.debugger
+    .sendCommand(target, 'Target.setAutoAttach', {
+      autoAttach,
+      waitForDebuggerOnStart: false,
+      flatten: true,
+      // Chrome rejects a filter when turning auto-attach off.
+      ...(autoAttach && { filter: [{ type: 'worker' }, { type: 'service_worker' }, { type: 'shared_worker' }] }),
+    })
+    .catch(() => {});
 }
 
 class DialogOpened extends Error {
@@ -300,11 +321,11 @@ function dialogMessage(d, prefix = 'A') {
 }
 
 // Send a CDP command; fails fast if a JS dialog blocks the page or opens meanwhile.
-async function cdp(tabId, method, params = {}, timeout = 30000) {
+async function cdp(tabId, method, params = {}, timeout = 30000, sessionId = undefined) {
   const st = sessions.get(tabId);
   const blocking = method === 'Runtime.evaluate' || method === 'Runtime.callFunctionOn' || method.startsWith('Input.');
   if (st && st.dialog && blocking) throw new DialogOpened(st.dialog);
-  const p = chrome.debugger.sendCommand({ tabId }, method, params);
+  const p = chrome.debugger.sendCommand(sessionId ? { tabId, sessionId } : { tabId }, method, params);
   p.catch(() => {});
   if (!st || !blocking) return withTimeout(p, timeout, method);
   let waiter;
@@ -352,6 +373,21 @@ function pushLog(st, entry) {
 chrome.debugger.onEvent.addListener((source, method, params) => {
   const st = sessions.get(source.tabId);
   if (!st) return;
+  if (method === 'Target.attachedToTarget') {
+    const child = { tabId: source.tabId, sessionId: params.sessionId };
+    st.workers.set(params.sessionId, { key: `w${++st.workerCount}`, type: params.targetInfo.type });
+    chrome.debugger.sendCommand(child, 'Network.enable').catch(() => {});
+    autoAttachWorkers(child); // auto-attach is not recursive: needed for workers started by this worker
+    return;
+  }
+  if (method === 'Target.detachedFromTarget') {
+    st.workers.delete(params.sessionId);
+    return;
+  }
+  const worker = source.sessionId ? st.workers.get(source.sessionId) : null;
+  if (source.sessionId && !worker) return;
+  // The page and its workers can report the same requestId, so worker ids get a prefix.
+  const reqId = worker ? `${worker.key}:${params.requestId}` : params.requestId;
   switch (method) {
     case 'Runtime.consoleAPICalled': {
       const f = params.stackTrace && params.stackTrace.callFrames[0];
@@ -370,39 +406,43 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
     }
     case 'Network.requestWillBeSent': {
       const r = {
-        id: params.requestId,
+        id: reqId,
+        cdpId: params.requestId,
+        sessionId: source.sessionId,
+        worker: worker ? worker.type : undefined,
         method: params.request.method,
         url: params.request.url,
         type: params.type,
         at: Date.now(),
         postData: params.request.postData ? params.request.postData.slice(0, 2000) : undefined,
       };
-      st.network.delete(params.requestId); // re-insert so redirects move to the end
-      st.network.set(params.requestId, r);
+      st.network.delete(reqId); // re-insert so redirects move to the end
+      st.network.set(reqId, r);
       if (st.network.size > 1000) st.network.delete(st.network.keys().next().value);
-      if (params.type !== 'WebSocket' && params.type !== 'EventSource') st.inflight.set(params.requestId, Date.now());
+      // Only the page's own requests count for networkIdle: a service worker can fetch for other tabs.
+      if (!worker && params.type !== 'WebSocket' && params.type !== 'EventSource') st.inflight.set(reqId, Date.now());
       break;
     }
     case 'Network.responseReceived': {
-      const r = st.network.get(params.requestId);
+      const r = st.network.get(reqId);
       if (r) {
         r.status = params.response.status;
         r.statusText = params.response.statusText;
         r.mimeType = params.response.mimeType;
       }
-      if (params.type === 'EventSource') st.inflight.delete(params.requestId);
+      if (params.type === 'EventSource') st.inflight.delete(reqId);
       break;
     }
     case 'Network.loadingFinished': {
-      const r = st.network.get(params.requestId);
+      const r = st.network.get(reqId);
       if (r) r.size = params.encodedDataLength;
-      st.inflight.delete(params.requestId);
+      st.inflight.delete(reqId);
       break;
     }
     case 'Network.loadingFailed': {
-      const r = st.network.get(params.requestId);
+      const r = st.network.get(reqId);
       if (r) r.failed = params.canceled ? 'canceled' : params.errorText;
-      st.inflight.delete(params.requestId);
+      st.inflight.delete(reqId);
       break;
     }
     case 'Page.javascriptDialogOpening':
@@ -1108,6 +1148,7 @@ const handlers = {
         .map((r) => {
           let s = `[${r.id}] ${r.method} ${r.status != null ? r.status : r.failed ? 'FAILED' : 'pending'} ${r.type || ''} ${r.url.slice(0, 300)}`;
           if (r.mimeType) s += ` (${r.mimeType}${r.size != null ? `, ${r.size} B` : ''})`;
+          if (r.worker) s += ` [from ${r.worker}]`;
           if (r.failed) s += ` — ${r.failed}`;
           if (p.includePostData && r.postData) s += `\n    body: ${r.postData}`;
           return s;
@@ -1118,9 +1159,12 @@ const handlers = {
 
   async response_body(p) {
     const tab = await targetTab(p);
-    await ensureAttached(tab.id);
-    const r = await cdp(tab.id, 'Network.getResponseBody', { requestId: p.requestId });
-    const meta = sessions.get(tab.id).network.get(p.requestId);
+    const st = await ensureAttached(tab.id);
+    const meta = st.network.get(p.requestId);
+    if (meta && meta.sessionId && !st.workers.has(meta.sessionId)) {
+      throw new Error(`The ${meta.worker} that made request ${p.requestId} has stopped, so its response body is no longer available.`);
+    }
+    const r = await cdp(tab.id, 'Network.getResponseBody', { requestId: meta ? meta.cdpId : p.requestId }, undefined, meta && meta.sessionId);
     const mime = (meta && meta.mimeType) || '';
     if (r.base64Encoded && /^image\/(png|jpeg|gif|webp)$/.test(mime)) return [{ type: 'image', data: r.body, mimeType: mime }];
     let body = r.base64Encoded ? `[base64, ${mime}] ${r.body}` : r.body;
