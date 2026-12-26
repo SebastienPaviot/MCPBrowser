@@ -21,7 +21,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 
-const VERSION = '1.2.3';
+const VERSION = '1.2.4';
 const log = (...a) => console.error('[mcp-browser]', ...a); // stderr: stdout is reserved for stdio MCP
 
 // ---------------------------------------------------------------- config
@@ -493,7 +493,7 @@ const TOOLS = [
   ['resize_window', "Resize the browser window containing the tab.", { tabId, width: z.number().int(), height: z.number().int() }],
 ];
 
-const LONG_TIMEOUT = { wait_for: (p) => (p.timeoutMs || 10000) + 20000, navigate: (p) => (p.timeoutMs || 30000) + 15000, evaluate: (p) => (p.timeoutMs || 30000) + 10000 };
+const LONG_TIMEOUT = { wait_for: (p) => Math.max(p.timeoutMs || 10000, Math.min(p.ms || 0, 60000)) + 20000, navigate: (p) => (p.timeoutMs || 30000) + 15000, evaluate: (p) => (p.timeoutMs || 30000) + 10000 };
 
 const INSTRUCTIONS = `This server controls a real Chrome browser tab like a human would.
 Typical loop: snapshot (or screenshot with annotate=true) -> act with refs (click, type_text, select_option, press_key, scroll...) -> check the result (the action reply summarizes the page; take a new snapshot/screenshot when the page changed).

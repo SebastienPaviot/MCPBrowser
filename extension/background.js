@@ -949,15 +949,15 @@ const handlers = {
     const info = await pageCall(tab.id, 'info');
     if (p.direction) {
       const vertical = p.direction === 'up' || p.direction === 'down';
-      const amt = p.amount || Math.round((vertical ? info.viewport.h : info.viewport.w) * 0.8);
+      const amt = p.amount ?? Math.round((vertical ? info.viewport.h : info.viewport.w) * 0.8);
       dx = p.direction === 'left' ? -amt : p.direction === 'right' ? amt : 0;
       dy = p.direction === 'up' ? -amt : p.direction === 'down' ? amt : 0;
     }
     let msg;
-    if (hasTarget && !dx && !dy) {
+    if (hasTarget && !p.direction && !dx && !dy) {
       msg = `Scrolled ${await pageCall(tab.id, 'scrollIntoView', { ref: p.ref, selector: p.selector })} into view.`;
     } else {
-      if (!dx && !dy) throw new Error('Give direction, deltaX/deltaY, or a ref/selector to scroll into view.');
+      if (!p.direction && !dx && !dy) throw new Error('Give direction, deltaX/deltaY, or a ref/selector to scroll into view.');
       let x = p.x != null ? p.x : info.viewport.w / 2;
       let y = p.y != null ? p.y : info.viewport.h / 2;
       if (hasTarget) {
@@ -965,8 +965,10 @@ const handlers = {
         x = pt.cx;
         y = pt.cy;
       }
-      await mouse(tab.id, 'mouseWheel', x, y, { deltaX: dx, deltaY: dy });
-      await sleep(400);
+      if (dx || dy) { // amount 0: nothing to scroll
+        await mouse(tab.id, 'mouseWheel', x, y, { deltaX: dx, deltaY: dy });
+        await sleep(400);
+      }
       msg = `Scrolled by (${dx}, ${dy}) at (${Math.round(x)}, ${Math.round(y)}).`;
     }
     const a = await pageCall(tab.id, 'info');
@@ -1056,8 +1058,9 @@ const handlers = {
     const timeout = p.timeoutMs || 10000;
     const t0 = Date.now();
     if (!p.selector && p.text == null && !p.networkIdle && !p.load) {
-      await sleep(Math.min(p.ms || timeout, 60000));
-      return text(`Waited ${Math.min(p.ms || timeout, 60000)} ms.\n${await pageSummary(tab.id)}`);
+      const ms = Math.min(p.ms ?? timeout, 60000); // 0 is a valid delay
+      await sleep(ms);
+      return text(`Waited ${ms} ms.\n${await pageSummary(tab.id)}`);
     }
     if (p.load) {
       const ok = await waitTabComplete(tab.id, timeout);
