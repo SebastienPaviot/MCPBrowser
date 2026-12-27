@@ -165,7 +165,7 @@ The choice is made by whoever starts the server, not by the AI: a prompt-injecte
    ```
 2. Act with the refs: `type_text {ref:"1", text:"bob@example.com"}`, `click {ref:"2"}`, `select_option {ref:"3", values:["Belgium"]}`, `click {ref:"5"}`.
 3. Every action returns the page state: new URL, newly opened tab, dialog that appeared…
-4. `screenshot {annotate:true}` gives a visual view with the refs drawn on the page. In a viewport screenshot, one image pixel equals one CSS pixel, so its coordinates can be passed straight to `click {x, y}` (useful for a canvas or a cross-origin iframe).
+4. `screenshot {annotate:true}` gives a visual view with the refs drawn on the page. In a viewport screenshot, one image pixel equals one CSS pixel, so its coordinates can be passed straight to `click {x, y}` (useful for a canvas or a cross-origin iframe). The reply names the element found at that point.
 
 The snapshot also covers open shadow DOMs and same-origin iframes. Custom clickable elements (a `div` with `cursor:pointer`, `onclick`, `tabindex` or `draggable`) are detected too.
 

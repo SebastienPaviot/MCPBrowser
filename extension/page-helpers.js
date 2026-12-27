@@ -7,7 +7,7 @@
 // It installs window.__mcp, a small toolkit used by the extension's background script.
 
 export function installMcpHelpers() {
-  const VERSION = 5;
+  const VERSION = 6;
   if (window.__mcp && window.__mcp.version === VERSION) return;
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -455,6 +455,21 @@ export function installMcpHelpers() {
     return { x: r.x, y: r.y, width: r.width, height: r.height, cx, cy, inViewport: visible, covered, desc: describe(el, deepActiveElement()) };
   }
 
+  // What a viewport point falls on: the control around it if there is one (the button, not the icon inside it).
+  function describePoint({ x, y }) {
+    const hit = deepElementFromPoint(x, y);
+    if (!hit || hit.tagName === 'HTML' || hit.tagName === 'BODY') return null;
+    let el = hit;
+    for (let n = hit; n; n = n.parentNode || n.host) {
+      if (n.nodeType !== 1 || n.tagName === 'HTML' || n.tagName === 'BODY') continue;
+      if (isInteractive(n, styleOf(n))) {
+        el = n;
+        break;
+      }
+    }
+    return describe(el, deepActiveElement());
+  }
+
   function shortDesc(el) {
     let s = el.tagName.toLowerCase();
     if (el.id) s += '#' + el.id;
@@ -673,7 +688,7 @@ export function installMcpHelpers() {
 
   window.__mcp = {
     version: VERSION,
-    snapshot, locate, scrollIntoView, info, text, html, find, selectOption, setFiles, check,
+    snapshot, locate, describePoint, scrollIntoView, info, text, html, find, selectOption, setFiles, check,
     showMarks, hideMarks,
     get: (t) => resolve(t),
     describeFocused: () => {

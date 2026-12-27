@@ -718,7 +718,15 @@ async function resolvePoint(tabId, t = {}, scroll = true) {
     if (!r.inViewport && scroll) throw new Error(`Element is not visible on screen: ${r.desc}`);
     return r;
   }
-  if (typeof t.x === 'number' && typeof t.y === 'number') return { cx: t.x, cy: t.y, desc: `point (${t.x}, ${t.y})` };
+  if (typeof t.x === 'number' && typeof t.y === 'number') {
+    const point = `point (${t.x}, ${t.y})`;
+    // Say what is there, read from the page. Only informative: a failure must not stop the action.
+    const desc = await pageCall(tabId, 'describePoint', { x: t.x, y: t.y }).catch((e) => {
+      if (e.dialog) throw e;
+      return null;
+    });
+    return { cx: t.x, cy: t.y, desc: desc || point, at: desc ? ` at ${point}` : '' };
+  }
   throw new Error('Provide an element "ref", a CSS "selector", or "x"/"y" viewport coordinates.');
 }
 
@@ -1079,7 +1087,7 @@ const handlers = {
     } finally {
       await cdp(tabId, 'Input.setInterceptDrags', { enabled: false }).catch(() => {});
     }
-    return afterAction(tabId, `Dragged from ${a.desc} to ${b.desc}${html5 ? ' (HTML5 drag & drop)' : ''}.`);
+    return afterAction(tabId, `Dragged from ${a.desc}${a.at || ''} to ${b.desc}${b.at || ''}${html5 ? ' (HTML5 drag & drop)' : ''}.`);
   },
 
   async select_option(p) {
