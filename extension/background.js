@@ -218,7 +218,17 @@ async function handleCall(msg) {
   const h = handlers[msg.method];
   try {
     if (!h) throw new Error(`Unknown method: ${msg.method}`);
-    const result = await h(msg.params || {});
+    const params = msg.params || {};
+    let result;
+    if (INPUT_TOOLS.has(msg.method)) {
+      const tab = await targetTab(params);
+      await wakePage(tab.id);
+      try {
+        result = await h(params);
+      } finally {
+        releasePage(tab.id);
+      }
+    } else result = await h(params);
     send({ id: msg.id, result });
     const trace = actionTrace(result);
     logActivity(msg.method, true, trace.detail, trace.url);
@@ -278,6 +288,9 @@ async function ensureAttached(tabId) {
     dialog: null,
     dialogWaiters: new Set(),
     dragData: null,
+    awake: false, // see wakePage
+    wakeUses: 0,
+    sleepTimer: null,
   };
   sessions.set(tabId, st);
   await Promise.all(
@@ -286,7 +299,10 @@ async function ensureAttached(tabId) {
     ),
   );
   // Workers announced before this service worker restarted are not announced again: turn auto-attach off first.
-  if (reattached) await autoAttachWorkers({ tabId }, false);
+  if (reattached) {
+    await autoAttachWorkers({ tabId }, false);
+    await setRendering(tabId, false); // may have been left on
+  }
   await autoAttachWorkers({ tabId });
   return st;
 }
@@ -303,6 +319,65 @@ function autoAttachWorkers(target, autoAttach = true) {
       ...(autoAttach && { filter: [{ type: 'worker' }, { type: 'service_worker' }, { type: 'shared_worker' }] }),
     })
     .catch(() => {});
+}
+
+// Chrome silently drops the mouse and key events sent to a page that was never painted, which is the case
+// when it was loaded in a background tab or in a minimized or covered window. Such a page gets no animation
+// frames either. So a hidden page is made to render, without bringing it to the front, while a tool sends input.
+const INPUT_TOOLS = new Set(['click', 'hover', 'type_text', 'press_key', 'scroll', 'drag']);
+const AWAKE_MS = 2000; // kept on a little longer: animations end, and the next action finds the page ready
+
+async function setRendering(tabId, on) {
+  const send = (method, params) => chrome.debugger.sendCommand({ tabId }, method, params).catch(() => {});
+  // Focus emulation makes the page visible. Chrome still limits a page that is not on screen to one frame
+  // per second, unless it is being captured: hence the tiny screencast, whose images are ignored.
+  await send('Emulation.setFocusEmulationEnabled', { enabled: on });
+  if (on) await send('Page.startScreencast', { format: 'jpeg', quality: 1, maxWidth: 16, maxHeight: 16 });
+  else await send('Page.stopScreencast');
+}
+
+async function wakePage(tabId) {
+  const st = await ensureAttached(tabId);
+  clearTimeout(st.sleepTimer);
+  st.wakeUses++;
+  try {
+    if (!st.awake) {
+      const page = async () => (await cdp(tabId, 'Runtime.evaluate', { expression: '[document.visibilityState, innerWidth]', returnByValue: true })).result.value;
+      let [visibility, width] = await page();
+      if (!width) {
+        // A tab opened in a minimized window has no size: nothing can be clicked until the window is restored.
+        const { windowId } = await chrome.tabs.get(tabId);
+        if ((await chrome.windows.get(windowId)).state === 'minimized') {
+          await chrome.windows.update(windowId, { state: 'normal' });
+          await sleep(400);
+          [visibility] = await page();
+        }
+      }
+      if (visibility !== 'hidden') return;
+      st.awake = true;
+      await setRendering(tabId, true);
+    }
+    // Two animation frames: the page has been painted at least once.
+    await cdp(tabId, 'Runtime.evaluate', {
+      expression: 'new Promise((r) => { setTimeout(r, 1500); requestAnimationFrame(() => requestAnimationFrame(() => r())); })',
+      awaitPromise: true,
+    });
+  } catch (e) {
+    if (!e.dialog) return; // e.g. the page is navigating: let the tool itself report what is wrong
+    releasePage(tabId);
+    throw e;
+  }
+}
+
+function releasePage(tabId) {
+  const st = sessions.get(tabId);
+  if (!st || !st.wakeUses || --st.wakeUses || !st.awake) return;
+  clearTimeout(st.sleepTimer);
+  st.sleepTimer = setTimeout(() => {
+    if (st.wakeUses || sessions.get(tabId) !== st) return;
+    st.awake = false;
+    setRendering(tabId, false);
+  }, AWAKE_MS);
 }
 
 class DialogOpened extends Error {

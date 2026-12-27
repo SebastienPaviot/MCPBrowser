@@ -175,6 +175,7 @@ The snapshot also covers open shadow DOMs and same-origin iframes. Custom clicka
 - The content of **cross-origin** iframes does not appear in the snapshot. You can still click and type in them with coordinates taken from a screenshot.
 - While it is being controlled, Chrome shows the "… started debugging this browser" bar. If you close it, the extension reattaches on the next action. The popup's **Detach** button removes it.
 - For a screenshot the tab is brought to the front, because a background tab is not rendered.
+- Clicks, typing and scrolling work in a background tab or a covered window: the page is made to render during the action and sees itself as visible for about 2 seconds longer. A minimized window is restored only if the page has no size yet.
 
 ## Security
 
