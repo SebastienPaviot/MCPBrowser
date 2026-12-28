@@ -732,6 +732,9 @@ async function resolvePoint(tabId, t = {}, scroll = true) {
 
 const targetOf = (p) => ({ ref: p.ref, selector: p.selector, x: p.x, y: p.y });
 
+// Above this height, a screenshot is likely to be shrunk before the model reads it.
+const TALL_IMAGE_PX = 2500;
+
 // ---------------------------------------------------------------- tool handlers
 
 const handlers = {
@@ -857,6 +860,7 @@ const handlers = {
     let note = '';
     let marks = null;
     let clipW;
+    let clipH = 0; // set for captures that can be taller than the screen
     if (p.ref || p.selector) {
       const r = await pageCall(tabId, 'locate', { ref: p.ref, selector: p.selector, scroll: true });
       const m2 = await cdp(tabId, 'Page.getLayoutMetrics');
@@ -864,6 +868,7 @@ const handlers = {
       params.clip = { x: r.x + v2.pageX, y: r.y + v2.pageY, width: Math.max(1, r.width), height: Math.max(1, r.height), scale };
       params.captureBeyondViewport = true;
       clipW = r.width;
+      clipH = r.height;
       note = `Element screenshot of ${r.desc}`;
     } else if (p.fullPage) {
       const maxH = 12000;
@@ -871,6 +876,7 @@ const handlers = {
       params.clip = { x: 0, y: 0, width: content.width, height: h, scale };
       params.captureBeyondViewport = true;
       clipW = content.width;
+      clipH = h;
       note = `Full-page screenshot ${Math.round(content.width)}x${Math.round(h)} (document coordinates; for click x/y subtract the scroll offset ${info.scroll.x},${info.scroll.y})`;
       if (content.height > maxH) note += ` — truncated from height ${Math.round(content.height)}`;
     } else {
@@ -897,8 +903,13 @@ const handlers = {
     } else if (userScale === 1) {
       ratioNote = ' Image pixels ≈ CSS pixels: viewport screenshot coordinates can be used directly as click x/y.';
     }
+    // Models shrink large images before reading them, which the client cannot see.
+    const imgH = Math.round(clipH * userScale);
+    const tallNote = imgH > TALL_IMAGE_PX
+      ? ` WARNING: this image is ${imgH} px tall. Many models shrink images taller than about ${TALL_IMAGE_PX} px, so small text may be unreadable or misread. Use it for layout; to read text, use get_text, or scroll and take viewport screenshots.`
+      : '';
     const out = [{ type: 'image', data: shot.data, mimeType: `image/${format}` }];
-    out.push({ type: 'text', text: `${note}.${ratioNote}\nPage: ${JSON.stringify(info.title)} — ${info.url}${marks ? '\n\n' + marks : ''}` });
+    out.push({ type: 'text', text: `${note}.${ratioNote}${tallNote}\nPage: ${JSON.stringify(info.title)} — ${info.url}${marks ? '\n\n' + marks : ''}` });
     return out;
   },
 

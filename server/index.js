@@ -21,7 +21,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 
-const VERSION = '1.2.6';
+const VERSION = '1.2.7';
 const log = (...a) => console.error('[mcp-browser]', ...a); // stderr: stdout is reserved for stdio MCP
 
 // ---------------------------------------------------------------- config
