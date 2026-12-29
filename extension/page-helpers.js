@@ -210,12 +210,6 @@ export function installMcpHelpers() {
     return ![...common.querySelectorAll(INTERACTIVE_SELECTOR)].some((n) => n !== el && !containsDeep(n, el) && !containsDeep(el, n) && isVisible(n));
   }
 
-  // The element that would take a click at this point instead of "el", if any.
-  function coverAt(el, x, y) {
-    const hit = deepElementFromPoint(x, y);
-    return hit && !containsDeep(el, hit) && !containsDeep(hit, el) ? hit : null;
-  }
-
   // Name a covering element, and the layer it belongs to (banner, dialog).
   function describeCover(hit) {
     for (let n = hit; n; n = parentDeep(n)) {
@@ -474,7 +468,22 @@ export function installMcpHelpers() {
     return out;
   }
 
-  // Points tried in an element whose middle is covered, as fractions of its visible part.
+  // A viewport point where a click lands on "el" itself. The middle of each line first (a link that wraps has one box per
+  // line, and nothing between them), then points spread over its visible part.
+  function ownPoint(el, left, top, right, bottom) {
+    const [ox, oy] = frameOffset(el);
+    const lines = [...el.getClientRects()]
+      .map((r) => [Math.max(r.left + ox, left), Math.max(r.top + oy, top), Math.min(r.right + ox, right), Math.min(r.bottom + oy, bottom)])
+      .filter(([l, t, r, b]) => r > l && b > t)
+      .sort((a, b) => (b[2] - b[0]) * (b[3] - b[1]) - (a[2] - a[0]) * (a[3] - a[1]))
+      .map(([l, t, r, b]) => [(l + r) / 2, (t + b) / 2]);
+    return [...lines, ...OTHER_POINTS.map(([fx, fy]) => [left + (right - left) * fx, top + (bottom - top) * fy])].find(([x, y]) => {
+      const h = deepElementFromPoint(x, y);
+      return h && containsDeep(el, h);
+    });
+  }
+
+  // Points tried when the middle of an element is not free, as fractions of its visible part.
   const OTHER_POINTS = [[0.25, 0.5], [0.75, 0.5], [0.5, 0.25], [0.5, 0.75], [0.1, 0.5], [0.9, 0.5], [0.1, 0.15], [0.9, 0.15], [0.1, 0.85], [0.9, 0.85]];
 
   // clear: the point is going to be pressed, so look for one where the element itself is on top, and set "blocked" if
@@ -505,17 +514,16 @@ export function installMcpHelpers() {
     const visible = right > left && bottom > top;
     let cx = visible ? (left + right) / 2 : r.x + r.width / 2;
     let cy = visible ? (top + bottom) / 2 : r.y + r.height / 2;
-    let hit = visible ? coverAt(el, cx, cy) : null;
+    let hit = visible ? deepElementFromPoint(cx, cy) : null;
+    if (hit && containsDeep(el, hit)) hit = null;
+    // Not on the element: an empty part of it (its container is hit), or something on top.
+    const empty = !!hit && containsDeep(hit, el);
     let blocked = false;
-    if (hit && t.clear && !sameControl(el, hit)) {
-      const free = OTHER_POINTS.map(([fx, fy]) => [left + (right - left) * fx, top + (bottom - top) * fy]).find(([x, y]) => {
-        const h = deepElementFromPoint(x, y);
-        return h && containsDeep(el, h);
-      });
-      if (free) {
-        [cx, cy] = free;
-        hit = null;
-      } else blocked = true;
+    if (empty || (hit && t.clear)) {
+      const free = ownPoint(el, left, top, right, bottom);
+      if (free) [cx, cy] = free;
+      else blocked = !empty && !sameControl(el, hit);
+      if (free || empty) hit = null;
     }
     const covered = hit ? describeCover(hit) : null;
     return { x: r.x, y: r.y, width: r.width, height: r.height, cx, cy, inViewport: visible, covered, blocked, desc: describe(el, deepActiveElement()) };
