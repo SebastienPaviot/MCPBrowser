@@ -711,11 +711,27 @@ async function clickAt(tabId, x, y, { button = 'left', clickCount = 1, modifiers
   }
 }
 
+// How long an element may stay covered (closing dialog, toast) before a click on it is refused.
+const COVERED_WAIT_MS = 1000;
+
 // Resolve {ref|selector|x,y} to a viewport point (CSS px), scrolling the element into view.
-async function resolvePoint(tabId, t = {}, scroll = true) {
+// clear: the point is about to be pressed, so refuse if something else would take the press. x/y are taken as they are.
+async function resolvePoint(tabId, t = {}, { scroll = true, clear = false } = {}) {
   if ((t.ref != null && t.ref !== '') || t.selector) {
-    const r = await pageCall(tabId, 'locate', { ref: t.ref, selector: t.selector, scroll });
+    const until = Date.now() + COVERED_WAIT_MS;
+    let r;
+    for (;;) {
+      r = await pageCall(tabId, 'locate', { ref: t.ref, selector: t.selector, scroll, clear });
+      if (!r.blocked || Date.now() >= until) break;
+      await sleep(100);
+    }
     if (!r.inViewport && scroll) throw new Error(`Element is not visible on screen: ${r.desc}`);
+    if (r.blocked) {
+      throw new Error(
+        `Nothing was clicked: ${r.desc} is covered by ${r.covered}. Deal with that first (a snapshot shows its controls), ` +
+          `or use x=${Math.round(r.cx)}, y=${Math.round(r.cy)} to click whatever is on top.`,
+      );
+    }
     return r;
   }
   if (typeof t.x === 'number' && typeof t.y === 'number') {
@@ -972,7 +988,7 @@ const handlers = {
     const tab = await targetTab(p);
     const since = Date.now();
     await ensureAttached(tab.id);
-    const pt = await resolvePoint(tab.id, targetOf(p));
+    const pt = await resolvePoint(tab.id, targetOf(p), { clear: true });
     await clickAt(tab.id, pt.cx, pt.cy, { button: p.button || 'left', clickCount: p.clickCount || 1, modifiers: modBits(p.modifiers) });
     let msg = `Clicked ${pt.desc} at (${Math.round(pt.cx)}, ${Math.round(pt.cy)}).`;
     if (pt.covered) msg += `\nNote: the point was covered by ${pt.covered} (it received the click).`;
@@ -994,7 +1010,7 @@ const handlers = {
     await ensureAttached(tab.id);
     let where = 'the focused element';
     if (p.ref != null || p.selector || p.x != null) {
-      const pt = await resolvePoint(tab.id, targetOf(p));
+      const pt = await resolvePoint(tab.id, targetOf(p), { clear: true });
       await clickAt(tab.id, pt.cx, pt.cy);
       where = pt.desc;
       await sleep(50);
@@ -1073,8 +1089,8 @@ const handlers = {
     const tab = await targetTab(p);
     const tabId = tab.id;
     const st = await ensureAttached(tabId);
-    const a = await resolvePoint(tabId, p.from || {});
-    const b = await resolvePoint(tabId, p.to || {}, false);
+    const a = await resolvePoint(tabId, p.from || {}, { clear: true });
+    const b = await resolvePoint(tabId, p.to || {}, { scroll: false });
     const steps = p.steps || 15;
     st.dragData = null;
     await cdp(tabId, 'Input.setInterceptDrags', { enabled: true }).catch(() => {});

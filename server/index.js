@@ -21,7 +21,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 
-const VERSION = '1.2.7';
+const VERSION = '1.2.8';
 const log = (...a) => console.error('[mcp-browser]', ...a); // stderr: stdout is reserved for stdio MCP
 
 // ---------------------------------------------------------------- config
@@ -378,7 +378,7 @@ const TOOLS = [
   // --- actions (real, trusted input events)
   [
     'click',
-    'Click an element (ref or selector) or a viewport point (x, y) with a real mouse event. Scrolls the element into view first. Supports right/middle button, double-click (clickCount 2) and modifier keys. Reports navigation, new tabs and dialogs triggered by the click.',
+    'Click an element (ref or selector) or a viewport point (x, y) with a real mouse event. Scrolls the element into view first. Refuses if something else covers the element, and names it. Supports right/middle button, double-click (clickCount 2) and modifier keys. Reports navigation, new tabs and dialogs triggered by the click.',
     { tabId, ...target, button: z.enum(['left', 'right', 'middle']).optional(), clickCount: z.number().int().min(1).max(3).optional(), modifiers },
   ],
   ['hover', 'Move the mouse over an element or point (to open menus, tooltips…).', { tabId, ...target }],

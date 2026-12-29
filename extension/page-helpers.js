@@ -174,11 +174,57 @@ export function installMcpHelpers() {
     return hit;
   }
 
+  // Parent as rendered: through slots, shadow roots and same-origin frames.
+  function parentDeep(n) {
+    return n.assignedSlot || n.parentNode || n.host || (n.defaultView && n.defaultView.frameElement);
+  }
+
   function containsDeep(a, b) {
-    for (let n = b; n; n = n.parentNode || n.host || (n.defaultView && n.defaultView.frameElement)) {
+    for (let n = b; n; n = parentDeep(n)) {
       if (n === a) return true;
     }
     return false;
+  }
+
+  // "hit" is on top of "el". Is it only a part of the same control (styled checkbox, label, placeholder drawn over a
+  // field), so that clicking it is clicking the control?
+  function sameControl(el, hit) {
+    let common = null;
+    let control = null;
+    for (let n = hit; n; n = parentDeep(n)) {
+      if (n.nodeType !== 1) continue;
+      if (n.tagName === 'LABEL' && n.control === el) return true;
+      if (!control && n.matches(INTERACTIVE_SELECTOR)) control = n;
+      if (containsDeep(n, el)) {
+        common = n;
+        break;
+      }
+    }
+    if (control) return control === common;
+    if (!common || common.tagName === 'BODY' || common.tagName === 'HTML') return false;
+    // A small wrapper that holds nothing else to click, with the layer inside it (not a page-wide backdrop).
+    const c = absRect(common);
+    const h = absRect(hit);
+    if (c.height > Math.max(120, absRect(el).height * 1.5)) return false;
+    if (h.x < c.x - 4 || h.y < c.y - 4 || h.x + h.width > c.x + c.width + 4 || h.y + h.height > c.y + c.height + 4) return false;
+    return ![...common.querySelectorAll(INTERACTIVE_SELECTOR)].some((n) => n !== el && !containsDeep(n, el) && !containsDeep(el, n) && isVisible(n));
+  }
+
+  // The element that would take a click at this point instead of "el", if any.
+  function coverAt(el, x, y) {
+    const hit = deepElementFromPoint(x, y);
+    return hit && !containsDeep(el, hit) && !containsDeep(hit, el) ? hit : null;
+  }
+
+  // Name a covering element, and the layer it belongs to (banner, dialog).
+  function describeCover(hit) {
+    for (let n = hit; n; n = parentDeep(n)) {
+      if (n.nodeType !== 1 || n.tagName === 'BODY' || n.tagName === 'HTML') continue;
+      if (n.matches('dialog,[role=dialog],[role=alertdialog],[aria-modal=true]') || /^(fixed|sticky)$/.test(styleOf(n).position)) {
+        return n === hit ? shortDesc(hit) : `${shortDesc(hit)} in ${shortDesc(n)}`;
+      }
+    }
+    return shortDesc(hit);
   }
 
   function roleOf(el) {
@@ -428,9 +474,21 @@ export function installMcpHelpers() {
     return out;
   }
 
+  // Points tried in an element whose middle is covered, as fractions of its visible part.
+  const OTHER_POINTS = [[0.25, 0.5], [0.75, 0.5], [0.5, 0.25], [0.5, 0.75], [0.1, 0.5], [0.9, 0.5], [0.1, 0.15], [0.9, 0.15], [0.1, 0.85], [0.9, 0.85]];
+
+  // clear: the point is going to be pressed, so look for one where the element itself is on top, and set "blocked" if
+  // there is none.
   function locate(t = {}) {
+    const p = locateOnce(t, t.scroll !== false);
+    if (!t.clear || !p.blocked) return p;
+    // Under a sticky header, or cut off by a scrollable box: the middle of the screen may be free.
+    resolve(t).scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+    return locateOnce(t, true);
+  }
+
+  function locateOnce(t, scroll) {
     const el = resolve(t);
-    const scroll = t.scroll !== false;
     let r = absRect(el);
     const vw = window.innerWidth;
     const vh = window.innerHeight;
@@ -445,14 +503,22 @@ export function installMcpHelpers() {
     const right = Math.min(r.x + r.width, vw);
     const bottom = Math.min(r.y + r.height, vh);
     const visible = right > left && bottom > top;
-    const cx = visible ? (left + right) / 2 : r.x + r.width / 2;
-    const cy = visible ? (top + bottom) / 2 : r.y + r.height / 2;
-    let covered = null;
-    if (visible) {
-      const hit = deepElementFromPoint(cx, cy);
-      if (hit && !containsDeep(el, hit) && !containsDeep(hit, el)) covered = shortDesc(hit);
+    let cx = visible ? (left + right) / 2 : r.x + r.width / 2;
+    let cy = visible ? (top + bottom) / 2 : r.y + r.height / 2;
+    let hit = visible ? coverAt(el, cx, cy) : null;
+    let blocked = false;
+    if (hit && t.clear && !sameControl(el, hit)) {
+      const free = OTHER_POINTS.map(([fx, fy]) => [left + (right - left) * fx, top + (bottom - top) * fy]).find(([x, y]) => {
+        const h = deepElementFromPoint(x, y);
+        return h && containsDeep(el, h);
+      });
+      if (free) {
+        [cx, cy] = free;
+        hit = null;
+      } else blocked = true;
     }
-    return { x: r.x, y: r.y, width: r.width, height: r.height, cx, cy, inViewport: visible, covered, desc: describe(el, deepActiveElement()) };
+    const covered = hit ? describeCover(hit) : null;
+    return { x: r.x, y: r.y, width: r.width, height: r.height, cx, cy, inViewport: visible, covered, blocked, desc: describe(el, deepActiveElement()) };
   }
 
   // What a viewport point falls on: the control around it if there is one (the button, not the icon inside it).
