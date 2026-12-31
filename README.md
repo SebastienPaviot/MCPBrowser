@@ -93,7 +93,7 @@ claude mcp add --transport http browser http://127.0.0.1:8787/mcp --header "Auth
 }
 ```
 
-In stdio mode the server also opens port 8787 for the extension, so do not run `npm start` on the same port as well.
+In stdio mode the server also opens port 8787 for the extension, so do not run `npm start` on the same port as well. Only one copy can use the port: if a second client starts its own copy, every tool replies that the port is taken. To share one browser between several clients, run the server once and connect them over HTTP.
 
 For clients that cannot send a header, the token can also go in the URL: `http://host:8787/mcp?token=<TOKEN>`.
 

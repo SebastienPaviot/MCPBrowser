@@ -21,7 +21,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 
-const VERSION = '1.2.9';
+const VERSION = '1.2.10';
 const log = (...a) => console.error('[mcp-browser]', ...a); // stderr: stdout is reserved for stdio MCP
 
 // ---------------------------------------------------------------- config
@@ -244,6 +244,9 @@ class BrowserHub extends EventEmitter {
 
 const hub = new BrowserHub();
 
+// Set when the port is taken: no extension can ever connect to this copy, so every tool says why.
+let portError = null;
+
 // Which browser an MCP session works with. It never guesses between several browsers, and never
 // moves to another one by itself: acting in the wrong signed-in browser is worse than an error.
 class BrowserChoice {
@@ -254,6 +257,7 @@ class BrowserChoice {
 
   // -> { browser } or { error, wait } (wait: the browser may still be reconnecting)
   look() {
+    if (portError) return { error: portError };
     if (this.pin) {
       const found = hub.find(this.pin);
       if (found.length === 1) return { browser: found[0] };
@@ -299,6 +303,7 @@ class BrowserChoice {
   }
 
   select(query) {
+    if (portError) throw new Error(portError);
     const found = hub.find(query);
     if (found.length === 1) return (this.current = found[0]);
     if (found.length) throw new Error(`Several browsers match "${cleanName(query)}": ${found.map((b) => hub.label(b)).join(', ')}. Use the id.`);
@@ -670,6 +675,11 @@ httpServer.on('error', (e) => {
   if (e.code === 'EADDRINUSE') {
     log(`Port ${PORT} is already in use (another bridge running?). Stop it or use --port.`);
     if (!args.stdio) process.exit(1);
+    // In stdio mode the MCP client is already connected: stay up and explain it in the tool replies.
+    portError =
+      `This copy of MCP Browser Bridge cannot reach any browser: port ${PORT} is already in use, probably by another copy ` +
+      '(started by another MCP client, or with "npm start"). The Chrome extension is not the problem. Ask the user to either stop the other program ' +
+      `and restart this MCP server, or connect this client to the copy already running, over HTTP: http://127.0.0.1:${PORT}/mcp (with its token).`;
   } else log('Server error:', e.message);
 });
 
