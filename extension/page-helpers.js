@@ -7,7 +7,7 @@
 // It installs window.__mcp, a small toolkit used by the extension's background script.
 
 export function installMcpHelpers() {
-  const VERSION = 6;
+  const VERSION = 7;
   if (window.__mcp && window.__mcp.version === VERSION) return;
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -43,7 +43,14 @@ export function installMcpHelpers() {
   }
 
   function byRef(ref) {
-    const w = refMap.get(String(ref).replace(/^\[|\]$/g, '').replace(/^e/, ''));
+    const key = String(ref).trim().replace(/^\[|\]$/g, '').replace(/^e(?=\d)/, '');
+    if (!/^\d+$/.test(key)) {
+      throw new Error(
+        `"${clip(ref)}" is not an element ref. A ref is the number shown in brackets by snapshot or find_elements, e.g. "12". ` +
+          'Call find_elements with this text to get one, or pass a CSS selector as "selector".',
+      );
+    }
+    const w = refMap.get(key);
     const el = w && w.deref();
     if (!el || !el.isConnected) {
       throw new Error(`Element ref ${ref} not found or detached (page changed?). Take a new snapshot.`);

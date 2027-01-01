@@ -21,7 +21,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 
-const VERSION = '1.2.10';
+const VERSION = '1.2.11';
 const log = (...a) => console.error('[mcp-browser]', ...a); // stderr: stdout is reserved for stdio MCP
 
 // ---------------------------------------------------------------- config
@@ -244,8 +244,16 @@ class BrowserHub extends EventEmitter {
 
 const hub = new BrowserHub();
 
-// Set when the port is taken: no extension can ever connect to this copy, so every tool says why.
+// Set while the port is taken: no extension can connect to this copy, so every tool says why, after
+// trying the port again in case the other program has stopped.
 let portError = null;
+let portTakenOverAt = 0;
+const RECONNECT_MS = 32000; // the extension tries to reconnect at least every 30 s
+
+let retrying = null; // shared by the tool calls made at the same time
+async function retryPort() {
+  if (portError) await (retrying ??= listen().finally(() => (retrying = null)));
+}
 
 // Which browser an MCP session works with. It never guesses between several browsers, and never
 // moves to another one by itself: acting in the wrong signed-in browser is worse than an error.
@@ -284,7 +292,8 @@ class BrowserChoice {
   }
 
   async get(waitMs = 5000) {
-    const deadline = Date.now() + waitMs;
+    await retryPort();
+    const deadline = Math.max(Date.now() + waitMs, portTakenOverAt + RECONNECT_MS);
     for (;;) {
       const { browser, error, wait } = this.look();
       if (browser) return (this.current = browser);
@@ -525,8 +534,12 @@ function createMcpServer(pin = PINNED_BROWSER) {
     'browser_status',
     { description: 'Check which browser (name) and which tab this session controls, and list the other connected browsers.', inputSchema: {} },
     async () => {
+      await retryPort();
       const { browser, error } = choice.look();
-      if (!browser) return { content: [textBlock(error)] };
+      if (!browser) {
+        const justTaken = !portError && Date.now() < portTakenOverAt + RECONNECT_MS;
+        return { content: [textBlock(justTaken ? `${error}\nPort ${PORT} has just become free: the extension can take up to 30 seconds to reconnect.` : error)] };
+      }
       try {
         return await describe(browser);
       } catch (e) {
@@ -545,6 +558,7 @@ function createMcpServer(pin = PINNED_BROWSER) {
       },
       async ({ browser }) => {
         try {
+          await retryPort();
           return await describe(choice.select(browser));
         } catch (e) {
           return errorResult(e);
@@ -673,17 +687,22 @@ httpServer.on('upgrade', (req, socket, head) => {
 
 httpServer.on('error', (e) => {
   if (e.code === 'EADDRINUSE') {
+    if (portError) return; // tried again by a tool call, still taken
     log(`Port ${PORT} is already in use (another bridge running?). Stop it or use --port.`);
     if (!args.stdio) process.exit(1);
     // In stdio mode the MCP client is already connected: stay up and explain it in the tool replies.
     portError =
       `This copy of MCP Browser Bridge cannot reach any browser: port ${PORT} is already in use, probably by another copy ` +
       '(started by another MCP client, or with "npm start"). The Chrome extension is not the problem. Ask the user to either stop the other program ' +
-      `and restart this MCP server, or connect this client to the copy already running, over HTTP: http://127.0.0.1:${PORT}/mcp (with its token).`;
+      `(this copy then takes the port at the next call), or connect this client to the copy already running, over HTTP: http://127.0.0.1:${PORT}/mcp (with its token).`;
   } else log('Server error:', e.message);
 });
 
-httpServer.listen(PORT, HOST, () => {
+httpServer.on('listening', () => {
+  if (portError) {
+    portError = null;
+    portTakenOverAt = Date.now();
+  }
   const shown = HOST === '0.0.0.0' || HOST === '::' ? os.hostname() : HOST;
   log(`MCP Browser Bridge v${VERSION}`);
   log(`  MCP endpoint (HTTP) : http://${shown}:${PORT}/mcp   (header Authorization: Bearer <token>)`);
@@ -697,6 +716,21 @@ httpServer.listen(PORT, HOST, () => {
   log(`  Usage stats         : ${TELEMETRY ? 'anonymous start count on (disable with --no-telemetry)' : 'off'}`);
   ping('/server/start');
 });
+
+// Resolves once the port is open, or refused (see the "error" handler above).
+function listen() {
+  return new Promise((resolve) => {
+    const done = () => {
+      httpServer.off('listening', done);
+      httpServer.off('error', done);
+      resolve();
+    };
+    httpServer.on('listening', done);
+    httpServer.on('error', done);
+    httpServer.listen(PORT, HOST);
+  });
+}
+listen();
 
 if (args.stdio) {
   const server = createMcpServer();
